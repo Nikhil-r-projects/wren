@@ -103,10 +103,10 @@ tests/           python -m unittest discover tests
 ```
 
 ## Honest status (v0.1)
-- ✅ 37 tests pass: engine, research graph with judge loop, brain, scanner, local API, VS Code extension (against a mocked VS Code), VSIX packaging, site.
+- ✅ 38 tests pass in CI on Windows, macOS and Linux (Python 3.10 and 3.12): engine, research graph with judge loop, brain, scanner, local API, VS Code extension (against a mocked VS Code), VSIX packaging, site.
 - ✅ Live-tested against GitHub search. arXiv, OpenAlex, Semantic Scholar, HN and Devpost parsers are tested with fixtures. The Devpost search endpoint is unofficial, so it's best-effort.
 - ⚠️ Not yet run end to end with a real AI brain. The AI path is tested with a fake model, and a failing brain degrades to offline output. Run `wren doctor` and a first research to confirm on your machine.
-- ⚠️ The LangGraph code path is written but untested (the package wasn't installable in the build sandbox). The built-in runner is the tested default.
+- ✅ The LangGraph path is verified in CI (separate job with `langgraph` installed). Without it, the built-in runner takes over.
 - ⚠️ The desktop mascot's drawing and animation logic is tested; the Tk window itself needs a desktop to try. Transparent on Windows and macOS, square on most Linux.
 
 ## Contributing
