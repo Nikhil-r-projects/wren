@@ -39,7 +39,12 @@ class Ctx:
     def ask(self, prompt: str) -> str:
         text, err = safe_complete(self.provider, prompt, SYSTEM)
         if err:
+            # Circuit breaker: one failure means the brain is down (logged out, offline, rate-limited).
+            # Finish the run in offline mode instead of failing every step and looping on fake scores.
             self.errors.append(err)
+            from wren.llm import Offline
+            self.say("brain", f"{self.provider.name} failed — continuing offline ({err[:80]})")
+            self.provider = Offline()
         return text
 
 

@@ -263,6 +263,22 @@ class Orchestration(unittest.TestCase):
         novelty_prompts = [p for p in llm.prompts if "Propose 3 distinct angles" in p]
         self.assertIn("story is generic", novelty_prompts[-1])  # judge feedback fed back
 
+    def test_brain_failure_falls_back_once(self):
+        from wren.llm import LLMError
+
+        class Broken(Provider):
+            name = "broken"
+            calls = 0
+
+            def complete(self, prompt, system=""):
+                Broken.calls += 1
+                raise LLMError("not logged in")
+
+        st = run_research("pothole reporting", Ctx(Broken(), self.cfg, fetch=fake_fetch), prefer="builtin")
+        self.assertEqual(Broken.calls, 1)
+        self.assertEqual(st["loops"], 0)
+        self.assertEqual(st["errors"], ["not logged in"])
+
     def test_web_permission_respected(self):
         cfg = dict(self.cfg, permissions={**self.cfg["permissions"], "web_research": False})
         st = run_research("x y z", Ctx(Offline(), cfg, fetch=fake_fetch))
