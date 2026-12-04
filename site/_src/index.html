@@ -16,8 +16,8 @@ __HEADER__
     <p class="lede">Wren researches your problem statement, attacks it the way the real world will (people who ignore rules, users who drop off, scammers, no money, no network), finds the angle nobody built, then helps you build, review and pitch it. It lives in VS Code, your terminal, and as a little bird on your screen.</p>
     <div class="cta"><a class="btn primary" href="#install">Install in 2 minutes</a><a class="btn ghost" href="customize.html">Pick your mascot</a></div>
   </div>
-  <div class="stage" aria-hidden="true"><div class="blob"></div><div class="bob" data-mascot="wren" style="width:72%"></div>
-    <div class="bubble">“Only 5% of drivers will install this. Who's the real user — the traffic police?”</div></div>
+  <div class="stage"><div class="blob" aria-hidden="true"></div><div id="heroMascot" role="button" tabindex="0" aria-label="Wren the mascot: press to see its next mood" title="Click me" style="width:74%;cursor:pointer"></div>
+    <div class="bubble in" id="heroBubble" aria-live="polite">“Only 5% of drivers will install this. Who's the real user — the traffic police?”</div></div>
 </section>
 
 <section id="how">
@@ -42,7 +42,7 @@ __HEADER__
     <div class="card"><h3>Prompt Pro</h3><p>Rough idea → a professional prompt for any AI coding tool, grounded in your real files and lines.</p></div>
     <div class="card"><h3>Token-light second brain</h3><p>BM25 retrieval in small chunks under a budget, plus your graphify knowledge graph if you have one. It never dumps your repo.</p></div>
     <div class="card"><h3>Review before you deploy</h3><p>Runs the CodeRabbit CLI (free plan, free for open source) plus a built-in scanner for secrets, injection, XSS and unsafe config.</p></div>
-    <div class="card"><h3>Floating mascot</h3><p>A small bird, owl or cat that sits anywhere on your screen, shows the hackathon clock, and opens chat, research and voice on click.</p></div>
+    <div class="card"><h3>A mascot with moods</h3><p>A bird, owl or cat that floats over any window. It works while Wren researches, celebrates finished jobs and milestones, nudges you in the final hour, naps when you step away, and its eyes follow your cursor.</p></div>
     <div class="card"><h3>Bring your own brain</h3><p>Claude Code on your Pro plan, Ollama, any OpenAI-compatible key (Groq, OpenRouter, Gemini…) or offline mode. Keys stay in your env vars.</p></div>
     <div class="card"><h3>You approve every edit</h3><p>Wren writes proposals, not files. You see a diff in VS Code and press Apply. Permissions are asked once and stored in plain JSON.</p></div>
   </div>
@@ -63,7 +63,8 @@ wren ask where is the login handled
 wren prompt add a leaderboard of top reporters --copy
 wren review                 # CodeRabbit + built-in scanner
 wren mascot                 # the floating bird
-wren install-vscode         # the VS Code extension</code></pre>
+wren install-vscode         # the VS Code extension
+claude mcp add wren -- wren mcp   # use Wren inside Claude Code</code></pre>
 </section>
 
 <section id="why">

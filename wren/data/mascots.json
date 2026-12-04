@@ -1,55 +1,820 @@
 {
-  "_doc": "Vector mascots in a 100x100 box. Fills: body = accent colour, shade = darker accent, light = cream, ink = near-black. Shapes with role 'eye' blink. Shared by the desktop mascot, website and logo.",
-  "palette": {"light": "#F6F1E7", "ink": "#1C1C1C"},
+  "_doc": "Mascots in a 100x100 box. blob = smooth closed curve (Tk smooth polygon), poly = sharp, stroke = smooth line, circle = cx/cy/r. Fills: body (accent), shade, deep, light, ink. Parts rotate around pivots for animation; role eye/shine blink and follow the cursor.",
+  "palette": {
+    "light": "#F7F1E6",
+    "ink": "#1B1A19"
+  },
   "wren": {
     "name": "Wren",
-    "blurb": "A tiny brown-orange songbird: small, loud, refuses to quit.",
+    "blurb": "A tiny songbird with a cocked tail: small, loud, refuses to quit.",
+    "pivots": {
+      "tail": [
+        34,
+        58
+      ],
+      "head": [
+        58,
+        50
+      ],
+      "wing": [
+        40,
+        58
+      ]
+    },
     "shapes": [
-      {"type": "polygon", "points": [30,58, 6,30, 12,26, 36,50], "fill": "shade"},
-      {"type": "line", "points": [44,84, 42,94], "fill": "ink", "width": 3},
-      {"type": "line", "points": [56,84, 58,94], "fill": "ink", "width": 3},
-      {"type": "ellipse", "cx": 48, "cy": 62, "rx": 28, "ry": 24, "fill": "body"},
-      {"type": "ellipse", "cx": 50, "cy": 70, "rx": 17, "ry": 13, "fill": "light"},
-      {"type": "circle", "cx": 64, "cy": 38, "r": 18, "fill": "body"},
-      {"type": "ellipse", "cx": 40, "cy": 58, "rx": 15, "ry": 10, "fill": "shade"},
-      {"type": "polygon", "points": [80,36, 95,41, 80,45], "fill": "ink"},
-      {"type": "circle", "cx": 69, "cy": 34, "r": 4.2, "fill": "ink", "role": "eye"},
-      {"type": "circle", "cx": 70.5, "cy": 32.5, "r": 1.3, "fill": "light", "role": "eye"},
-      {"type": "ellipse", "cx": 70, "cy": 44, "rx": 4, "ry": 2.4, "fill": "shade"}
+      {
+        "type": "stroke",
+        "part": "legs",
+        "points": [
+          45,
+          82,
+          44,
+          89,
+          42,
+          95
+        ],
+        "fill": "deep",
+        "width": 2.6
+      },
+      {
+        "type": "stroke",
+        "part": "legs",
+        "points": [
+          55,
+          82,
+          56,
+          89,
+          58,
+          95
+        ],
+        "fill": "deep",
+        "width": 2.6
+      },
+      {
+        "type": "stroke",
+        "part": "legs",
+        "points": [
+          38,
+          95,
+          42,
+          95,
+          46,
+          95
+        ],
+        "fill": "deep",
+        "width": 2.4
+      },
+      {
+        "type": "stroke",
+        "part": "legs",
+        "points": [
+          54,
+          95,
+          58,
+          95,
+          62,
+          95
+        ],
+        "fill": "deep",
+        "width": 2.4
+      },
+      {
+        "type": "blob",
+        "part": "tail",
+        "points": [
+          36,
+          62,
+          26,
+          48,
+          20,
+          32,
+          22,
+          22,
+          30,
+          22,
+          36,
+          36,
+          46,
+          56
+        ],
+        "fill": "shade"
+      },
+      {
+        "type": "stroke",
+        "part": "tail",
+        "points": [
+          25,
+          25,
+          29,
+          36,
+          35,
+          47
+        ],
+        "fill": "deep",
+        "width": 1.6
+      },
+      {
+        "type": "blob",
+        "part": "body",
+        "points": [
+          24,
+          66,
+          28,
+          48,
+          44,
+          40,
+          60,
+          42,
+          72,
+          56,
+          70,
+          74,
+          58,
+          86,
+          40,
+          88,
+          26,
+          80
+        ],
+        "fill": "body"
+      },
+      {
+        "type": "blob",
+        "part": "body",
+        "points": [
+          40,
+          72,
+          46,
+          60,
+          62,
+          60,
+          68,
+          72,
+          58,
+          84,
+          44,
+          84
+        ],
+        "fill": "light"
+      },
+      {
+        "type": "blob",
+        "part": "wing",
+        "points": [
+          28,
+          58,
+          38,
+          50,
+          54,
+          54,
+          58,
+          66,
+          46,
+          74,
+          32,
+          72
+        ],
+        "fill": "shade"
+      },
+      {
+        "type": "stroke",
+        "part": "wing",
+        "points": [
+          35,
+          60,
+          42,
+          61,
+          50,
+          63
+        ],
+        "fill": "deep",
+        "width": 1.6
+      },
+      {
+        "type": "stroke",
+        "part": "wing",
+        "points": [
+          34,
+          66,
+          41,
+          67,
+          49,
+          69
+        ],
+        "fill": "deep",
+        "width": 1.6
+      },
+      {
+        "type": "blob",
+        "part": "head",
+        "points": [
+          46,
+          40,
+          50,
+          24,
+          64,
+          18,
+          78,
+          22,
+          84,
+          36,
+          78,
+          50,
+          62,
+          54,
+          50,
+          50
+        ],
+        "fill": "body"
+      },
+      {
+        "type": "stroke",
+        "part": "head",
+        "points": [
+          60,
+          28,
+          68,
+          25,
+          77,
+          28
+        ],
+        "fill": "light",
+        "width": 2.6
+      },
+      {
+        "type": "poly",
+        "part": "head",
+        "points": [
+          81,
+          34,
+          90,
+          36,
+          95,
+          40,
+          82,
+          41
+        ],
+        "fill": "deep"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "role": "eye",
+        "cx": 71,
+        "cy": 34,
+        "r": 4.2,
+        "fill": "ink"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "role": "shine",
+        "eye": [
+          71,
+          34
+        ],
+        "cx": 72.6,
+        "cy": 32.4,
+        "r": 1.4,
+        "fill": "light"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "cx": 70,
+        "cy": 44,
+        "rx": 4.4,
+        "ry": 2.6,
+        "fill": "shade"
+      }
     ]
   },
   "owl": {
     "name": "Hoot",
     "blurb": "A round little owl for late-night builds.",
+    "pivots": {
+      "tail": [
+        50,
+        30
+      ],
+      "head": [
+        50,
+        52
+      ],
+      "wing": [
+        26,
+        60
+      ]
+    },
     "shapes": [
-      {"type": "polygon", "points": [26,24, 30,6, 42,22], "fill": "shade"},
-      {"type": "polygon", "points": [74,24, 70,6, 58,22], "fill": "shade"},
-      {"type": "ellipse", "cx": 50, "cy": 56, "rx": 32, "ry": 36, "fill": "body"},
-      {"type": "ellipse", "cx": 50, "cy": 70, "rx": 20, "ry": 20, "fill": "light"},
-      {"type": "circle", "cx": 37, "cy": 40, "r": 12, "fill": "light"},
-      {"type": "circle", "cx": 63, "cy": 40, "r": 12, "fill": "light"},
-      {"type": "circle", "cx": 37, "cy": 40, "r": 5.5, "fill": "ink", "role": "eye"},
-      {"type": "circle", "cx": 63, "cy": 40, "r": 5.5, "fill": "ink", "role": "eye"},
-      {"type": "polygon", "points": [46,50, 54,50, 50,58], "fill": "ink"},
-      {"type": "line", "points": [42,91, 42,97], "fill": "ink", "width": 3},
-      {"type": "line", "points": [58,91, 58,97], "fill": "ink", "width": 3}
+      {
+        "type": "stroke",
+        "part": "legs",
+        "points": [
+          42,
+          88,
+          42,
+          95
+        ],
+        "fill": "deep",
+        "width": 3
+      },
+      {
+        "type": "stroke",
+        "part": "legs",
+        "points": [
+          58,
+          88,
+          58,
+          95
+        ],
+        "fill": "deep",
+        "width": 3
+      },
+      {
+        "type": "blob",
+        "part": "tail",
+        "points": [
+          22,
+          34,
+          24,
+          10,
+          34,
+          8,
+          40,
+          26
+        ],
+        "fill": "shade"
+      },
+      {
+        "type": "blob",
+        "part": "tail",
+        "points": [
+          78,
+          34,
+          76,
+          10,
+          66,
+          8,
+          60,
+          26
+        ],
+        "fill": "shade",
+        "mirror": true
+      },
+      {
+        "type": "blob",
+        "part": "body",
+        "points": [
+          18,
+          58,
+          20,
+          28,
+          50,
+          16,
+          80,
+          28,
+          82,
+          58,
+          74,
+          86,
+          50,
+          94,
+          26,
+          86
+        ],
+        "fill": "body"
+      },
+      {
+        "type": "blob",
+        "part": "body",
+        "points": [
+          32,
+          72,
+          38,
+          58,
+          62,
+          58,
+          68,
+          72,
+          60,
+          88,
+          40,
+          88
+        ],
+        "fill": "light"
+      },
+      {
+        "type": "stroke",
+        "part": "body",
+        "points": [
+          42,
+          70,
+          46,
+          72,
+          50,
+          70
+        ],
+        "fill": "shade",
+        "width": 1.6
+      },
+      {
+        "type": "stroke",
+        "part": "body",
+        "points": [
+          50,
+          76,
+          54,
+          78,
+          58,
+          76
+        ],
+        "fill": "shade",
+        "width": 1.6
+      },
+      {
+        "type": "blob",
+        "part": "wing",
+        "points": [
+          16,
+          52,
+          22,
+          46,
+          30,
+          58,
+          28,
+          80,
+          20,
+          76
+        ],
+        "fill": "shade"
+      },
+      {
+        "type": "blob",
+        "part": "wing",
+        "points": [
+          84,
+          52,
+          78,
+          46,
+          70,
+          58,
+          72,
+          80,
+          80,
+          76
+        ],
+        "fill": "shade",
+        "mirror": true
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "cx": 37,
+        "cy": 40,
+        "r": 12.5,
+        "fill": "light"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "cx": 63,
+        "cy": 40,
+        "r": 12.5,
+        "fill": "light"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "role": "eye",
+        "cx": 38,
+        "cy": 41,
+        "r": 5.6,
+        "fill": "ink"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "role": "eye",
+        "cx": 62,
+        "cy": 41,
+        "r": 5.6,
+        "fill": "ink"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "role": "shine",
+        "eye": [
+          38,
+          41
+        ],
+        "cx": 40,
+        "cy": 39,
+        "r": 1.6,
+        "fill": "light"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "role": "shine",
+        "eye": [
+          62,
+          41
+        ],
+        "cx": 64,
+        "cy": 39,
+        "r": 1.6,
+        "fill": "light"
+      },
+      {
+        "type": "poly",
+        "part": "head",
+        "points": [
+          46,
+          50,
+          54,
+          50,
+          50,
+          58
+        ],
+        "fill": "ink"
+      }
     ]
   },
   "cat": {
     "name": "Byte",
     "blurb": "A curious cat that sits on your code (helpfully).",
+    "pivots": {
+      "tail": [
+        72,
+        84
+      ],
+      "head": [
+        50,
+        60
+      ],
+      "wing": [
+        50,
+        80
+      ]
+    },
     "shapes": [
-      {"type": "line", "points": [74,82, 86,72, 84,56], "fill": "shade", "width": 6},
-      {"type": "ellipse", "cx": 52, "cy": 72, "rx": 27, "ry": 20, "fill": "body"},
-      {"type": "polygon", "points": [26,30, 30,8, 44,24], "fill": "body"},
-      {"type": "polygon", "points": [74,30, 70,8, 56,24], "fill": "body"},
-      {"type": "circle", "cx": 50, "cy": 40, "r": 24, "fill": "body"},
-      {"type": "ellipse", "cx": 50, "cy": 50, "rx": 12, "ry": 8, "fill": "light"},
-      {"type": "ellipse", "cx": 41, "cy": 37, "rx": 3.8, "ry": 5, "fill": "ink", "role": "eye"},
-      {"type": "ellipse", "cx": 59, "cy": 37, "rx": 3.8, "ry": 5, "fill": "ink", "role": "eye"},
-      {"type": "polygon", "points": [47,46, 53,46, 50,50], "fill": "ink"},
-      {"type": "ellipse", "cx": 40, "cy": 90, "rx": 7, "ry": 4, "fill": "light"},
-      {"type": "ellipse", "cx": 60, "cy": 90, "rx": 7, "ry": 4, "fill": "light"}
+      {
+        "type": "stroke",
+        "part": "tail",
+        "points": [
+          70,
+          86,
+          88,
+          84,
+          92,
+          66,
+          84,
+          54
+        ],
+        "fill": "shade",
+        "width": 7
+      },
+      {
+        "type": "blob",
+        "part": "body",
+        "points": [
+          24,
+          78,
+          30,
+          60,
+          50,
+          54,
+          70,
+          60,
+          76,
+          78,
+          68,
+          92,
+          32,
+          92
+        ],
+        "fill": "body"
+      },
+      {
+        "type": "blob",
+        "part": "body",
+        "points": [
+          38,
+          80,
+          42,
+          66,
+          58,
+          66,
+          62,
+          80,
+          56,
+          90,
+          44,
+          90
+        ],
+        "fill": "light"
+      },
+      {
+        "type": "circle",
+        "part": "body",
+        "cx": 40,
+        "cy": 92,
+        "rx": 7,
+        "ry": 4,
+        "fill": "light"
+      },
+      {
+        "type": "circle",
+        "part": "body",
+        "cx": 60,
+        "cy": 92,
+        "rx": 7,
+        "ry": 4,
+        "fill": "light"
+      },
+      {
+        "type": "poly",
+        "part": "head",
+        "points": [
+          24,
+          34,
+          26,
+          8,
+          44,
+          22
+        ],
+        "fill": "body"
+      },
+      {
+        "type": "poly",
+        "part": "head",
+        "points": [
+          76,
+          34,
+          74,
+          8,
+          56,
+          22
+        ],
+        "fill": "body"
+      },
+      {
+        "type": "poly",
+        "part": "head",
+        "points": [
+          28,
+          28,
+          29,
+          15,
+          38,
+          23
+        ],
+        "fill": "shade"
+      },
+      {
+        "type": "poly",
+        "part": "head",
+        "points": [
+          72,
+          28,
+          71,
+          15,
+          62,
+          23
+        ],
+        "fill": "shade"
+      },
+      {
+        "type": "blob",
+        "part": "head",
+        "points": [
+          22,
+          40,
+          30,
+          20,
+          50,
+          16,
+          70,
+          20,
+          78,
+          40,
+          70,
+          58,
+          50,
+          62,
+          30,
+          58
+        ],
+        "fill": "body"
+      },
+      {
+        "type": "blob",
+        "part": "head",
+        "points": [
+          38,
+          50,
+          44,
+          44,
+          56,
+          44,
+          62,
+          50,
+          56,
+          58,
+          44,
+          58
+        ],
+        "fill": "light"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "role": "eye",
+        "cx": 40,
+        "cy": 37,
+        "rx": 4,
+        "ry": 5.4,
+        "fill": "ink"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "role": "eye",
+        "cx": 60,
+        "cy": 37,
+        "rx": 4,
+        "ry": 5.4,
+        "fill": "ink"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "role": "shine",
+        "eye": [
+          40,
+          37
+        ],
+        "cx": 41.4,
+        "cy": 35,
+        "r": 1.3,
+        "fill": "light"
+      },
+      {
+        "type": "circle",
+        "part": "head",
+        "role": "shine",
+        "eye": [
+          60,
+          37
+        ],
+        "cx": 61.4,
+        "cy": 35,
+        "r": 1.3,
+        "fill": "light"
+      },
+      {
+        "type": "poly",
+        "part": "head",
+        "points": [
+          47,
+          47,
+          53,
+          47,
+          50,
+          51
+        ],
+        "fill": "ink"
+      },
+      {
+        "type": "stroke",
+        "part": "head",
+        "points": [
+          50,
+          51,
+          47,
+          54,
+          44,
+          53
+        ],
+        "fill": "ink",
+        "width": 1.2
+      },
+      {
+        "type": "stroke",
+        "part": "head",
+        "points": [
+          50,
+          51,
+          53,
+          54,
+          56,
+          53
+        ],
+        "fill": "ink",
+        "width": 1.2
+      }
     ]
   }
 }

@@ -11,7 +11,7 @@ import urllib.request
 import webbrowser
 
 from wren import config
-from wren.mascot_model import corner_position, pose, render_shapes
+from wren.mascot_model import Mood, corner_position, pose, render_shapes
 
 KEY = "#010203"  # transparent key colour (Windows)
 
@@ -50,7 +50,7 @@ def ensure_engine(project=None) -> Client:
     return cl
 
 
-def run(project=None):
+def run(project=None, quit_after_ms: int | None = None, client=None):
     try:
         import tkinter as tk
         from tkinter import ttk  # noqa: F401
@@ -60,7 +60,7 @@ def run(project=None):
     cfg = config.load()
     m = cfg["mascot"]
     size, accent, name = m["size"], m["accent"], m["character"]
-    client = ensure_engine(project)
+    client = client or ensure_engine(project)
 
     root = tk.Tk()
     root.overrideredirect(True)
@@ -80,33 +80,48 @@ def run(project=None):
     x, y = corner_position(m.get("corner", "bottom-right"), sw, sh, size)
     root.geometry(f"{size}x{size + h_extra}+{x}+{y}")
 
-    state = {"working": False, "label": "", "drag": None, "moved": False, "panel": None, "t0": time.time()}
+    state = {"working": False, "busy": False, "label": "", "drag": None, "moved": False, "panel": None,
+             "t0": time.time(), "events": [], "hack": None}
+    mood = Mood()
 
     def draw():
         cv.delete("all")
-        p = pose(time.time() - state["t0"], state["working"], size)
+        now = time.time()
+        cx, cy = root.winfo_rootx() + size / 2, root.winfo_rooty() + size / 2
+        feeling, look = mood.update(now, busy=state["busy"] or state["working"], events=state["events"],
+                                    hack=state["hack"], pointer=root.winfo_pointerxy(), center=(cx, cy))
+        p = pose(now - state["t0"], feeling, look, size)
         for s in render_shapes(name, accent, size, p):
-            if s["kind"] == "oval":
-                cv.create_oval(*s["bbox"], fill=s["fill"], outline="")
-            elif s["kind"] == "polygon":
-                cv.create_polygon(*s["points"], fill=s["fill"], outline="")
-            else:
-                cv.create_line(*s["points"], fill=s["fill"], width=s["width"], capstyle="round")
-        if state["working"]:
-            cv.create_text(size * 0.8, size * 0.1, text="•" * p["dots"], fill=accent, font=("Segoe UI", max(8, size // 8), "bold"))
+            k = s["kind"]
+            if k == "poly":
+                cv.create_polygon(*s["points"], fill=s["fill"], outline="", smooth=s["smooth"], splinesteps=14)
+            elif k == "stroke":
+                cv.create_line(*s["points"], fill=s["fill"], width=s["width"], smooth=True, splinesteps=14,
+                               capstyle="round", joinstyle="round")
+            elif k == "dot":
+                cv.create_oval(s["cx"] - s["r"], s["cy"] - s["r"], s["cx"] + s["r"], s["cy"] + s["r"], fill=s["fill"], outline="")
+            elif k == "spark":
+                x, y, r = s["cx"], s["cy"], s["r"]
+                cv.create_polygon(x, y - r, x + r * .3, y - r * .3, x + r, y, x + r * .3, y + r * .3,
+                                  x, y + r, x - r * .3, y + r * .3, x - r, y, x - r * .3, y - r * .3, fill=s["fill"], outline="")
+            elif k == "text" and s.get("alpha", 1) > 0.2:
+                cv.create_text(s["x"], s["y"], text=s["text"], fill=s["fill"], anchor="sw",
+                               font=("Segoe UI", max(7, int(s["size"])), "bold"))
         if state["label"]:
             cv.create_text(size / 2, size + h_extra / 2, text=state["label"], fill=accent,
                            font=("Segoe UI", max(7, size // 11), "bold"))
-        root.after(50, draw)
+        root.after(40, draw)
 
     def poll():
         def work():
             try:
                 s = client.call("GET", "/status", timeout=5)
                 hk = s.get("hack")
+                state["hack"] = hk
+                state["events"] = s.get("events", [])
                 state["label"] = f"⏱ {hk['left']}" if hk else ""
-                recent = [e for e in s.get("events", []) if time.time() - e["t"] < 4 and e["kind"] == "research"]
-                state["working"] = bool(recent) or state.get("busy", False)
+                recent = [e for e in state["events"] if time.time() - e["t"] < 4 and e["kind"] == "research"]
+                state["working"] = bool(recent)
             except Exception:  # noqa: BLE001
                 state["label"] = "offline"
         threading.Thread(target=work, daemon=True).start()
@@ -169,7 +184,7 @@ def run(project=None):
                           ).pack(side="left", padx=(0, 4), pady=2)
 
         def run_bg(fn):
-            state["busy"] = state["working"] = True
+            state["busy"] = True
             show("Thinking…")
 
             def work():
@@ -236,4 +251,7 @@ def run(project=None):
     cv.bind("<Button-2>", lambda e: menu.tk_popup(e.x_root, e.y_root))  # macOS right-click
     draw()
     poll()
+    if quit_after_ms:  # used by CI to prove the real window opens, animates and closes
+        root.after(quit_after_ms // 2, toggle_panel)
+        root.after(quit_after_ms, root.destroy)
     root.mainloop()

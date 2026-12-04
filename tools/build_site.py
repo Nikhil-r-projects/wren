@@ -9,13 +9,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from wren import library  # noqa: E402
-from wren.mascot_model import svg  # noqa: E402
+from wren.mascot_model import animated_svg, badge_svg, svg  # noqa: E402
 
 SRC, OUT = ROOT / "site" / "_src", ROOT / "site"
 
 HEAD = """<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#121212">
-<meta property="og:title" content="Wren — hackathon co-pilot"><meta property="og:description" content="Research, reality-check, plan, pitch and build — free and open source.">
+<meta property="og:title" content="Wren — hackathon co-pilot"><meta property="og:image" content="assets/social-card.png"><meta name="twitter:card" content="summary_large_image"><meta property="og:description" content="Research, reality-check, plan, pitch and build — free and open source.">
 <link rel="stylesheet" href="assets/style.css">
 <script>try{const t=localStorage.getItem("wren-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>"""
 
@@ -43,11 +43,12 @@ FOOTER = """<footer><div class="bar">
 <button class="icon-btn" id="toTop" type="button" aria-label="Back to top">↑ Top</button>
 <div class="toast" role="status" aria-live="polite"></div>
 <script>window.WREN_MASCOTS=__MASCOTS__;window.WREN_SPECIALISTS=__SPECIALISTS__;</script>
+<script src="assets/mascot.js"></script>
 <script src="assets/site.js"></script>"""
 
 NOT_FOUND = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Page not found — Wren</title><meta name="description" content="This page doesn't exist.">__HEAD__</head><body>__HEADER__
-<main id="main"><section style="text-align:center"><div data-mascot="owl" style="width:160px;margin:auto"></div>
+<main id="main"><section style="text-align:center"><div data-live="owl" style="width:160px;margin:auto"></div>
 <h1>Lost? Even owls get lost.</h1><p class="lede" style="margin:auto">That page doesn't exist.</p>
 <div class="cta" style="justify-content:center"><a class="btn primary" href="index.html">Back home</a></div></section></main>__FOOTER__</body></html>"""
 
@@ -56,11 +57,14 @@ def build():
     (OUT / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy(SRC / "style.css", OUT / "assets" / "style.css")
     shutil.copy(SRC / "site.js", OUT / "assets" / "site.js")
-    (OUT / "assets" / "favicon.svg").write_text(svg("wren", "#F2A541", 64), encoding="utf-8")
+    shutil.copy(SRC / "mascot.js", OUT / "assets" / "mascot.js")
+    (OUT / "assets" / "favicon.svg").write_text(badge_svg("wren", "#F2A541", 64), encoding="utf-8")
+    shutil.copy(ROOT / "docs" / "assets" / "social-card.png", OUT / "assets" / "social-card.png")
+    (OUT / "assets" / "wren-animated.svg").write_text(animated_svg("wren", "#F2A541", 256), encoding="utf-8")
     mascots = (ROOT / "wren" / "data" / "mascots.json").read_text(encoding="utf-8")
     specs = json.dumps([{"id": p["id"], "category": p["category"], "line": p["lines"][0].lstrip("- ")}
                         for p in library.playbooks()])
-    logo = svg("wren", "#F2A541", 34).replace("<svg ", '<svg aria-hidden="true" ', 1)
+    logo = animated_svg("wren", "#F2A541", 34).replace("<svg ", '<svg aria-hidden="true" ', 1)
     sub = {
         "__HEAD__": HEAD, "__HEADER__": HEADER, "__FOOTER__": FOOTER, "__LOGO__": logo,
         "__MASCOTS__": json.dumps(json.loads(mascots)), "__SPECIALISTS__": specs,

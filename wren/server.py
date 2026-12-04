@@ -97,6 +97,7 @@ class Engine:
                 path = report.save(st, project or self.default_project)
                 job.update(status="done", report=str(path), markdown=report.render(st),
                            score=st.get("score_avg"), stage="done")
+                self.log("done", f"research finished: {topic[:60]}")
             except Exception as e:  # noqa: BLE001 — job errors are reported to the client
                 job.update(status="error", error=str(e), stage="error")
 

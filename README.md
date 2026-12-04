@@ -1,4 +1,4 @@
-<p align="center"><img src="vscode-extension/media/wren.svg" width="110" alt="Wren mascot"></p>
+<p align="center"><img src="docs/assets/wren-animated.svg" width="140" alt="Wren, the mascot: a small orange wren that blinks and flicks its tail"></p>
 
 <h1 align="center">Wren</h1>
 <p align="center"><b>The hackathon co-pilot that argues with your idea before the judges do.</b><br>
@@ -57,6 +57,25 @@ wren reality farmers app                 # real-world constraints for a topic
 ```
 Reports land in `.wren/research/` and become part of the project's second brain.
 
+### Use Wren inside Claude Code, Cursor or any MCP agent
+```bash
+claude mcp add wren -- wren mcp        # Claude Code (works on a Pro plan)
+```
+Your agent gets 9 tools: `wren_context` (token-light project chunks with file:line), `wren_find`, `wren_research`,
+`wren_reality`, `wren_specialists`, `wren_prompt`, `wren_review`, `wren_hack_status` and `wren_remember`. Inside an
+agent, the agent is the brain, so these tools never call another model: no recursion and no extra cost.
+
+### The mascot has moods
+| Mood | When |
+|---|---|
+| 🟠 idle | breathes, blinks, flicks its tail, tilts its head, and its eyes follow your cursor |
+| ⚙️ working | Wren is answering or researching |
+| ✨ happy | a research run finished or a hackathon milestone passed |
+| ❗ alert | a nudge every minute in the final hour |
+| 💤 asleep | no mouse movement for 5 minutes (wakes when you move) |
+
+The same engine draws the desktop mascot (Tk), the website (JS twin, checked against Python by a parity test) and the animated logo (pure SVG, no JavaScript).
+
 ## How it works
 ```
            ┌──────────── CLI ────────────┐
@@ -106,8 +125,10 @@ tests/           python -m unittest discover tests
 - ✅ 38 tests pass in CI on Windows, macOS and Linux (Python 3.10 and 3.12): engine, research graph with judge loop, brain, scanner, local API, VS Code extension (against a mocked VS Code), VSIX packaging, site.
 - ✅ Live-tested against GitHub search. arXiv, OpenAlex, Semantic Scholar, HN and Devpost parsers are tested with fixtures. The Devpost search endpoint is unofficial, so it's best-effort.
 - ⚠️ Not yet run end to end with a real AI brain. The AI path is tested with a fake model, and a failing brain degrades to offline output. Run `wren doctor` and a first research to confirm on your machine.
+- ✅ The MCP server is tested over real stdio (handshake, tools, errors).
+- ✅ The desktop mascot window is opened, animated and closed for real in CI on Windows and macOS.
 - ✅ The LangGraph path is verified in CI (separate job with `langgraph` installed). Without it, the built-in runner takes over.
-- ⚠️ The desktop mascot's drawing and animation logic is tested; the Tk window itself needs a desktop to try. Transparent on Windows and macOS, square on most Linux.
+- ⚠️ On most Linux desktops the mascot shows on a dark square (Tk can't do transparency there).
 
 ## Contributing
 See [CONTRIBUTING.md](CONTRIBUTING.md) and pick anything from [IDEAS.md](IDEAS.md). Adding a specialist or reality rule is a plain-text edit.

@@ -273,14 +273,15 @@ Roadmap and contribution menu. ✅ = already in v0.1. Pick one, open an issue, s
 250. Localised CLI messages.
 
 ## K. Mascot (251–275)
+_New in v0.2: smooth redesigned characters, five moods, cursor-following eyes, animated SVG logo._
 251. ✅ Three characters from one vector file; colour, size and corner customisable.
 252. ✅ Drag anywhere, idle bob and blink, "thinking" dots while working.
 253. ✅ Chat bubble with Ask, Research, Prompt Pro, Review and Voice.
 254. Walks along the bottom of the screen when idle.
 255. Sits on the active window's title bar.
-256. Mood states tied to the clock (calm → focused → urgent).
-257. Celebrates when tests pass or a milestone is hit.
-258. Sleeps when you're idle and wakes on keyboard activity.
+256. ✅ Mood states tied to the clock (calm → focused → urgent).
+257. ✅ Celebrates when a research run finishes or a milestone is hit (a tests-pass hook is still to do).
+258. ✅ Sleeps after 5 idle minutes and wakes when the mouse moves.
 259. Points an arrow toward VS Code when a "Show me" fires.
 260. Seasonal outfits (community-made vector packs).
 261. Accessory shop of free, open vector packs.
@@ -383,7 +384,7 @@ Roadmap and contribution menu. ✅ = already in v0.1. Pick one, open an issue, s
 ## O. Integrations (351–375)
 351. ✅ Claude Code, Ollama, OpenAI-compatible and Anthropic brains.
 352. ✅ graphify and CodeRabbit.
-353. MCP server so Claude Code/Cursor can call Wren's research and brain.
+353. ✅ MCP server so Claude Code/Cursor can call Wren's research and brain.
 354. Jarvis integration (shared vault and Telegram notifications).
 355. Basic Memory two-way sync.
 356. GitHub Issues/Projects export of the plan.

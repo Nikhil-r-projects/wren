@@ -56,7 +56,8 @@ __HEADER__
 wren mascot</code></pre>
       </div>
     </form>
-    <div><div class="preview-wrap" aria-label="Preview"><div class="desk"></div><div id="preview" class="bob"></div></div>
+    <div><div class="preview-wrap" aria-label="Preview"><div class="desk"></div><div id="preview"></div></div>
+      <div class="moods" role="group" aria-label="Try a mood"><button type="button" data-mood="idle" aria-pressed="true">Idle</button><button type="button" data-mood="working" aria-pressed="false">Working</button><button type="button" data-mood="happy" aria-pressed="false">Happy</button><button type="button" data-mood="alert" aria-pressed="false">Final hour</button><button type="button" data-mood="sleep" aria-pressed="false">Asleep</button></div>
       <p class="lede" id="blurb" style="font-size:1rem;margin-top:12px"></p></div>
   </div>
 </section>
@@ -78,7 +79,7 @@ function render(){
   $("#swatches").innerHTML=SW.map(c=>`<button type="button" class="sw" style="background:${c}" aria-label="Colour ${c}" aria-pressed="${st.accent.toLowerCase()===c.toLowerCase()}" data-v="${c}"></button>`).join("");
   document.querySelectorAll(".sw").forEach(b=>b.onclick=()=>{st.accent=b.dataset.v;$("#hex").value="";render()});
   $("#size").value=st.size;$("#sizeOut").textContent=st.size;$("#corner").value=st.corner;$("#provider").value=st.provider;
-  const p=$("#preview");p.innerHTML=mascotSVG(st.character,st.accent);p.style.width=p.style.height=(st.size*2)+"px";
+  const p=$("#preview");p.style.width=p.style.height=(st.size*2)+"px";if(window.__live)window.__live.set({name:st.character,accent:st.accent});else window.__live=WrenMascot.live(p,{name:st.character,accent:st.accent});
   $("#blurb").textContent=M[st.character].blurb+` Shown at ${st.size}px (preview is 2× for clarity).`;
   store.set("wren-setup",JSON.stringify(st));
 }
@@ -100,6 +101,7 @@ $("#f").onsubmit=e=>{e.preventDefault();const errs=[];const v=$("#hex").value.tr
   setTimeout(()=>URL.revokeObjectURL(a.href),1000);const ok=$("#ok");ok.style.display="block";ok.focus();toast("Exported wren.config.json")};
 const dlg=$("#confirm");$("#resetBtn").onclick=()=>dlg.showModal();$("#cNo").onclick=()=>dlg.close();
 $("#cYes").onclick=()=>{store.set("wren-setup","{}");st={character:"wren",accent:"#F2A541",size:96,corner:"bottom-right",provider:"auto",specialists:[]};dlg.close();render();pins();toast("Reset")};
+document.querySelectorAll("[data-mood]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-mood]").forEach(x=>x.setAttribute("aria-pressed",x===b));window.__live.set({state:b.dataset.mood})});
 render();pins();
 })();
 </script>

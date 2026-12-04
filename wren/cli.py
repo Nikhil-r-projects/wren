@@ -232,6 +232,11 @@ def cmd_serve(a):
         pass
 
 
+def cmd_mcp(a):
+    from wren.mcp import serve_stdio
+    serve_stdio(a.project)
+
+
 def cmd_mascot(a):
     from wren import mascot
     mascot.run(a.project)
@@ -310,6 +315,7 @@ def main(argv=None) -> int:
     s.add_argument("--port", type=int)
     s.set_defaults(fn=cmd_serve)
     sub.add_parser("mascot", help="floating mascot on your screen").set_defaults(fn=cmd_mascot)
+    sub.add_parser("mcp", help="MCP server for Claude Code / Cursor: claude mcp add wren -- wren mcp").set_defaults(fn=cmd_mcp)
     sub.add_parser("install-vscode", help="install the VS Code extension").set_defaults(fn=cmd_install_vscode)
 
     a = p.parse_args(argv)

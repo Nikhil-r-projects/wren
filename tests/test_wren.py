@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -20,7 +21,7 @@ from wren import config, credibility, hack, library, review, sources  # noqa: E4
 from wren.agents import Ctx  # noqa: E402
 from wren.brain import Brain, est_tokens, tokenize  # noqa: E402
 from wren.llm import Offline, Provider  # noqa: E402
-from wren.mascot_model import pose, render_shapes, shade, svg  # noqa: E402
+from wren.mascot_model import pose, render_shapes, scene, shade, svg  # noqa: E402
 from wren.orchestrator import MiniGraph, run_research  # noqa: E402
 from wren import report  # noqa: E402
 
@@ -331,18 +332,80 @@ class PromptReviewHack(unittest.TestCase):
 
 class Mascot(unittest.TestCase):
     def test_render_and_blink(self):
-        open_eyes = render_shapes("wren", "#F2A541", 96, pose(1.0))
-        blink = render_shapes("wren", "#F2A541", 96, pose(4.2 * 3 + 0.05))
-        self.assertEqual(len(open_eyes), len(blink))
-        h = lambda shapes: [s["bbox"][3] - s["bbox"][1] for s in shapes if s["kind"] == "oval"]  # noqa: E731
-        self.assertLess(min(h(blink)), min(h(open_eyes)))
+        def eye_height(t):
+            items = scene("wren", "#F2A541", pose(t))
+            eye = items[14]["points"]  # the eye circle (shape order from mascots.json)
+            ys = eye[1::2]
+            return max(ys) - min(ys)
+        self.assertLess(eye_height(4.3 * 3 + 0.08), eye_height(1.0) * 0.3)
         big = render_shapes("owl", "#F2A541", 160, pose(0))
-        self.assertTrue(all(v <= 165 for s in big for v in s.get("bbox", s.get("points", []))))
+        self.assertTrue(all(-5 <= v <= 170 for s in big for v in s.get("points", [])))
 
     def test_svg_and_shade(self):
         for n in ("wren", "owl", "cat", "unknown"):
             ET.fromstring(svg(n))
         self.assertEqual(shade("#ffffff", 0.5), "#7f7f7f")
+
+
+class MoodTests(unittest.TestCase):
+    def test_moods(self):
+        from wren.mascot_model import Mood
+        m = Mood(sleep_after=10)
+        self.assertEqual(m.update(0, pointer=(0, 0))[0], "idle")
+        self.assertEqual(m.update(1, busy=True, pointer=(0, 0))[0], "working")
+        self.assertEqual(m.update(2, events=[{"t": 1.5, "kind": "done"}], pointer=(0, 0))[0], "happy")
+        self.assertEqual(m.update(6, events=[{"t": 1.5, "kind": "done"}], pointer=(0, 0))[0], "idle")  # same event: no re-trigger
+        self.assertEqual(m.update(13, pointer=(0, 0))[0], "sleep")
+        st, look = m.update(14, pointer=(400, 0), center=(0, 0))
+        self.assertEqual((st, look[0]), ("idle", 1.0))  # wakes up and looks right
+        self.assertEqual(m.update(15, hack={"milestone": "a", "left_seconds": 9000}, pointer=(400, 0))[0], "idle")
+        self.assertEqual(m.update(16, hack={"milestone": "b", "left_seconds": 9000}, pointer=(400, 0))[0], "happy")
+        self.assertEqual(m.update(30, hack={"milestone": "b", "left_seconds": 1200}, pointer=(1, 1))[0], "alert")
+
+    def test_every_state_renders(self):
+        from wren.mascot_model import STATES, animated_svg, badge_svg, smooth_closed_path
+        for ch in ("wren", "owl", "cat"):
+            for st in STATES:
+                for t in (0.0, 0.2, 1.7, 4.2):
+                    items = render_shapes(ch, "#F2A541", 120, pose(t, st, (0.5, -0.5)))
+                    self.assertTrue(all(len(i.get("points", [0, 0])) % 2 == 0 for i in items))
+            ET.fromstring(animated_svg(ch))
+            ET.fromstring(badge_svg(ch))
+        # Tk-compatible smoothing: path starts at the midpoint of the first two control points
+        self.assertTrue(smooth_closed_path([0, 0, 10, 0, 10, 10]).startswith("M5,0Q10,0"))
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_js_python_parity(self):
+        """The website's JS animation must draw exactly what the desktop mascot draws."""
+        import re
+        from wren.mascot_model import STATES, svg_items
+        cases = [[n, st, t, lx, ly] for n in ("wren", "owl", "cat") for st in STATES
+                 for t, lx, ly in ((0.0, 0, 0), (1.37, 0.6, -0.4), (4.31, -1, 1), (9.9, 0.2, 0.2))]
+        out = subprocess.run(["node", str(ROOT / "tests" / "mascot_parity.js"), json.dumps(cases)],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        js = json.loads(out.stdout)
+        num = re.compile(r"-?\d+(?:\.\d+)?")
+        for c, j in zip(cases, js):
+            py = svg_items(scene(c[0], "#F2A541", pose(c[2], c[1], (c[3], c[4]))))
+            self.assertEqual(num.sub("#", py), num.sub("#", j), c)  # same structure
+            for a, b in zip(num.findall(py), num.findall(j)):
+                self.assertAlmostEqual(float(a), float(b), delta=0.011, msg=c)
+
+    @unittest.skipUnless(__import__("importlib").util.find_spec("tkinter") and
+                         (os.name == "nt" or __import__("sys").platform == "darwin" or os.environ.get("DISPLAY")),
+                         "needs Tk and a display")
+    def test_real_mascot_window(self):
+        grant_all()
+        from wren import mascot
+
+        class FakeClient:
+            base, token = "http://127.0.0.1:1", "x"
+
+            def call(self, method, path, body=None, timeout=5):
+                return {"hack": {"left": "1h 00m", "left_seconds": 3000, "milestone": "m"}, "events": []}
+
+        mascot.run(quit_after_ms=2500, client=FakeClient())
 
 
 class ServerTests(unittest.TestCase):
@@ -437,6 +500,37 @@ class ServerTests(unittest.TestCase):
         self.assertIn(self.token.encode(), html)
         code, s = self.req("GET", "/status")
         self.assertEqual(s["project"]["name"], self.proj.name)
+
+
+class MCPTests(unittest.TestCase):
+    def test_stdio_session(self):
+        grant_all()
+        proj = make_project()
+        try:
+            msgs = [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "wren_find", "arguments": {"name": "login_user"}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "wren_context", "arguments": {"question": "where is the user login", "budget_tokens": 600}}},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "wren_reality", "arguments": {"topic": "traffic violation app"}}},
+                {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "nope", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 7, "method": "bogus"},
+            ]
+            env = dict(os.environ, PYTHONPATH=str(ROOT))
+            r = subprocess.run([sys.executable, "-m", "wren", "-C", str(proj), "mcp"], input="\n".join(json.dumps(m) for m in msgs) + "\n",
+                               capture_output=True, text=True, timeout=60, env=env)
+            out = {o["id"]: o for o in map(json.loads, r.stdout.splitlines())}
+            self.assertEqual(set(out), {1, 2, 3, 4, 5, 6, 7})  # no reply to the notification
+            self.assertEqual(out[1]["result"]["serverInfo"]["name"], "wren")
+            self.assertGreaterEqual(len(out[2]["result"]["tools"]), 9)
+            self.assertIn("app/auth.py:4", out[3]["result"]["content"][0]["text"])
+            self.assertIn("app/auth.py", out[4]["result"]["content"][0]["text"])
+            self.assertIn("rules-ignored", out[5]["result"]["content"][0]["text"])
+            self.assertEqual(out[6]["error"]["code"], -32602)
+            self.assertEqual(out[7]["error"]["code"], -32601)
+        finally:
+            shutil.rmtree(proj, ignore_errors=True)
 
 
 class Packaging(unittest.TestCase):

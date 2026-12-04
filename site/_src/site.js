@@ -69,20 +69,25 @@
   }
   function esc(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
-  // mascots (same JSON the desktop mascot uses)
-  const M = window.WREN_MASCOTS;
-  function shade(hex, f = 0.72) { let h = hex.replace("#", ""); if (h.length === 3) h = [...h].map((c) => c + c).join(""); return "#" + [0, 2, 4].map((i) => Math.max(0, Math.min(255, Math.round(parseInt(h.slice(i, i + 2), 16) * f))).toString(16).padStart(2, "0")).join(""); }
-  window.mascotSVG = (name, accent, cls = "") => {
-    const c = M[name] || M.wren, col = { body: accent, shade: shade(accent), light: M.palette.light, ink: M.palette.ink };
-    const pts = (a) => a.reduce((s, v, i) => s + (i % 2 ? "," : " ") + v, "").trim();
-    const parts = c.shapes.map((s) => {
-      const f = col[s.fill], eye = s.role === "eye" ? ' class="eye"' : "";
-      if (s.type === "circle") return `<circle${eye} cx="${s.cx}" cy="${s.cy}" r="${s.r}" fill="${f}"/>`;
-      if (s.type === "ellipse") return `<ellipse${eye} cx="${s.cx}" cy="${s.cy}" rx="${s.rx}" ry="${s.ry}" fill="${f}"/>`;
-      if (s.type === "polygon") return `<polygon points="${pts(s.points)}" fill="${f}"/>`;
-      return `<polyline points="${pts(s.points)}" fill="none" stroke="${f}" stroke-width="${s.width || 2}" stroke-linecap="round"/>`;
-    }).join("");
-    return `<svg class="${cls}" viewBox="0 0 100 100" role="img" aria-label="${c.name}">${parts}</svg>`;
-  };
-  $$("[data-mascot]").forEach((el) => (el.innerHTML = mascotSVG(el.dataset.mascot, el.dataset.accent || "#F2A541", el.dataset.cls || "")));
+  // mascots: drawn by mascot.js, the JS twin of the desktop mascot's engine
+  window.mascotSVG = (name, accent) => window.WrenMascot.frame(name, accent || "#F2A541", 1, "idle", [0, 0]);
+  $$("[data-mascot]").forEach((el) => (el.innerHTML = mascotSVG(el.dataset.mascot, el.dataset.accent)));
+  $$("[data-live]").forEach((el) => window.WrenMascot.live(el, { name: el.dataset.live }));
+
+  // hero: the bird acts out what Wren does (click it to skip ahead)
+  const hero = $("#heroMascot"), bubble = $("#heroBubble");
+  if (hero && bubble) {
+    const beats = [["idle", "“Only 5% of drivers will install this. Who's the real user — the traffic police?”"],
+      ["working", "Reading 9 sources… scoring how far each one can be trusted."],
+      ["alert", "Found it already built: namma-traffic. Name it before the judges do."],
+      ["happy", "New angle survives the critique. Judge score 8.1 — build it!"],
+      ["sleep", "zz… (move your mouse — I wake up)"]];
+    const bird = window.WrenMascot.live(hero, { name: "wren" });
+    let i = 0, timer;
+    const show = () => { const [st, line] = beats[i % beats.length]; bird.set({ state: st }); bubble.classList.remove("in"); void bubble.offsetWidth; bubble.textContent = line; bubble.classList.add("in"); };
+    const next = () => { i++; show(); clearTimeout(timer); timer = setTimeout(next, 3800); };
+    hero.addEventListener("click", next);
+    hero.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); next(); } });
+    show(); timer = setTimeout(next, 3800);
+  }
 })();
