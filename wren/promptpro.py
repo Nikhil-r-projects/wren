@@ -33,6 +33,12 @@ def enhance(description: str, brain, ctx: Ctx, budget: int = 1200) -> dict:
     context, refs = brain.context(description, budget)
     summ = brain.summary()
     pbs = library.route(description, k=3)
+    seen, uniq = set(), []
+    for r in refs:
+        if r["file"] not in seen:
+            seen.add(r["file"])
+            uniq.append(r)
+    refs = uniq
     ref_lines = "\n".join(f"- {r['file']}:{r['line']} ({r['label']})" for r in refs[:10]) or "- (no matching files yet — run `wren index`)"
     extra = "".join(f"- {p['lines'][0].lstrip('- ')}\n" for p in pbs)
     kws = keywords(description, 4)

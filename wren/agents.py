@@ -14,7 +14,7 @@ STOP = set("""a an the and or of for to in on with by from at as is are be this 
 into using use build make create app application system platform solution problem statement based
 smart ai ml tool help people users user we our your their can will should would could about how
 what why which who track domain theme reduce improve increase enhance detect prevent
-manage management better solve solving way ways need needs new get gets give help helps fair easy easier""".split())
+manage management better solve solving way ways need needs new get gets give help helps fair easy easier safer faster getting quick quickly smarter""".split())
 
 SYSTEM = (
     "You are Wren, a blunt but kind hackathon co-pilot. You think like a senior engineer, a "
