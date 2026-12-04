@@ -200,6 +200,11 @@ class BrainTests(unittest.TestCase):
         hits = Brain(self.proj).search("what do judges care about offline")
         self.assertEqual(hits[0]["kind"], "note")
 
+    def test_partial_symbol_match(self):
+        ctx, refs = self.b.context("where is the user login handled", 1500)
+        self.assertIn("login_user → app/auth.py:4", ctx)
+        self.assertEqual(set(self.b.summary()["languages"]), {".py", ".js"})
+
     def test_tokenize_camel(self):
         self.assertIn("leaderboard", tokenize("renderLeaderboard"))
 

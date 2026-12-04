@@ -267,7 +267,12 @@ class Brain:
             if used + t <= budget_tokens * 0.4:
                 parts.append(f"### {g['file']}\n{g['text']}")
                 used += t
-        syms = [s for s in self.symbols if s["name"].lower() in terms][:12]  # exact symbol hits are gold
+        # symbol hits are gold: exact name, or every part of a snake/camel name is in the question
+        def sym_hit(name):
+            parts = set(tokenize(name)) - {name.lower()}
+            return name.lower() in terms or (parts and parts <= terms) or (len(parts) >= 2 and len(parts & terms) >= 1 and any(len(p) > 3 for p in parts & terms))
+        syms = sorted((s for s in self.symbols if sym_hit(s["name"])),
+                      key=lambda s: (s["name"].lower() not in terms, s["file"]))[:12]
         if syms:
             block = "\n".join(f"- {s['name']} → {s['file']}:{s['line']}" for s in syms)
             parts.append("### symbols\n" + block)
@@ -290,7 +295,9 @@ class Brain:
     # ---------- project awareness ----------
     def summary(self) -> dict:
         self.ensure()
-        langs = Counter(Path(c["file"]).suffix for c in self.chunks if c["kind"] == "code")
+        docs = {".md", ".txt", ".json", ".yml", ".yaml", ".toml", ".xml", ".ipynb"}
+        langs = Counter(Path(c["file"]).suffix for c in self.chunks
+                        if c["kind"] == "code" and Path(c["file"]).suffix not in docs)
         readme = next((c["text"][:600] for c in self.chunks if c["file"].lower() in ("readme.md", "readme")), "")
         return {"root": str(self.root), "name": self.root.name,
                 "files": len({c['file'] for c in self.chunks if c['kind'] == 'code'}),
