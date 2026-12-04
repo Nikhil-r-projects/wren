@@ -1,0 +1,19 @@
+# CodeRabbit config for Wren
+language: en-US
+reviews:
+  profile: assertive          # flag more, we fix or explain
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  auto_review:
+    enabled: true
+    base_branches: [".*"]     # also review the full-codebase PR into coderabbit-base
+  path_instructions:
+    - path: "wren/**/*.py"
+      instructions: "Stdlib-only engine. Flag any network call without timeout/try, any write outside .wren/, path traversal, and anything that could crash a research run."
+    - path: "wren/server.py"
+      instructions: "Local API: must require the token, enforce the Host allowlist, never write user files directly."
+    - path: "vscode-extension/**/*.js"
+      instructions: "No dependencies, no build step. Check webview CSP, path containment and promise error handling."
+    - path: "site/_src/**"
+      instructions: "Static site: XSS, accessibility, localStorage wrapped in try/catch."
