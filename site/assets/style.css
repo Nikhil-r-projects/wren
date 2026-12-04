@@ -79,3 +79,4 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .moods button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:99px;padding:6px 12px;cursor:pointer;font:inherit;font-size:.9rem}
 .moods button:hover{border-color:var(--acc)}.moods button[aria-pressed=true]{background:var(--acc);color:#1c1c1c;border-color:var(--acc)}
 .logo svg{transition:transform .3s}.logo:hover svg{transform:rotate(-8deg) scale(1.08)}
+#heroMascot canvas{display:block}

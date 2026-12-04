@@ -250,10 +250,10 @@ Roadmap and contribution menu. ✅ = already in v0.1. Pick one, open an issue, s
 227. Rich TUI mode with panels (curses, no deps).
 228. Shell completions (bash, zsh, PowerShell).
 229. `wren watch` for live re-index and milestone pings.
-230. `wren pitch` to print the pitch script with a timer.
+230. ✅ `wren pitch` to print the pitch script with a timer.
 231. `wren deck` to generate slides.
 232. `wren submit` checklist.
-233. `wren scout` to list upcoming hackathons matching your interests.
+233. ✅ `wren scout` to list upcoming hackathons matching your interests.
 234. `wren team` to manage members and roles.
 235. JSON output flag for scripting.
 236. Pipe support: `cat PS.pdf | wren research -`.
@@ -273,14 +273,14 @@ Roadmap and contribution menu. ✅ = already in v0.1. Pick one, open an issue, s
 250. Localised CLI messages.
 
 ## K. Mascot (251–275)
-_New in v0.2: smooth redesigned characters, five moods, cursor-following eyes, animated SVG logo._
+_v0.3: Byte the pixel desktop cat (walk, perch on the active window, drag/throw, pet, laser/yarn/mouse play, test reactions)._
 251. ✅ Three characters from one vector file; colour, size and corner customisable.
 252. ✅ Drag anywhere, idle bob and blink, "thinking" dots while working.
 253. ✅ Chat bubble with Ask, Research, Prompt Pro, Review and Voice.
-254. Walks along the bottom of the screen when idle.
-255. Sits on the active window's title bar.
+254. ✅ Walks along the bottom of the screen when idle.
+255. ✅ Sits on the active window's title bar.
 256. ✅ Mood states tied to the clock (calm → focused → urgent).
-257. ✅ Celebrates when a research run finishes or a milestone is hit (a tests-pass hook is still to do).
+257. ✅ Celebrates finished research, passed milestones and passing tests (`wren test`); sulks when tests fail.
 258. ✅ Sleeps after 5 idle minutes and wakes when the mouse moves.
 259. Points an arrow toward VS Code when a "Show me" fires.
 260. Seasonal outfits (community-made vector packs).

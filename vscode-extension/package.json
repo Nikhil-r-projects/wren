@@ -2,7 +2,7 @@
   "name": "wren-copilot",
   "displayName": "Wren — Hackathon Co-pilot",
   "description": "Research a problem statement, stress-test it against the real world, plan, pitch and build — with a second brain that knows your project and 'Show me' pointers into your code.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "nikhil-r-projects",
   "license": "MIT",
   "icon": "media/icon.png",

@@ -494,6 +494,13 @@ class ServerTests(unittest.TestCase):
         finally:
             eng.cfg["permissions"]["read_project"] = True
 
+    def test_mood_endpoint(self):
+        code, _ = self.req("POST", "/mood", {"state": "happy", "seconds": 3})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.req("POST", "/mood", {"state": "evil"})[0], 400)
+        _, s = self.req("GET", "/status")
+        self.assertTrue(any(e["kind"] == "mood" and e["msg"].startswith("happy:") for e in s["events"]))
+
     def test_hud_and_status(self):
         code, html = self.req("GET", f"/hud?token={self.token}")
         self.assertEqual(code, 200)
@@ -533,6 +540,137 @@ class MCPTests(unittest.TestCase):
             shutil.rmtree(proj, ignore_errors=True)
 
 
+class ByteTests(unittest.TestCase):
+    """Byte the pixel cat: sprites, brain, CLI hooks."""
+
+    def test_sprite_sheet_in_sync(self):
+        from wren import pixelcat
+        tmp = Path(tempfile.mkdtemp())
+        meta = pixelcat.build(tmp)
+        self.assertEqual((tmp / "sheet.png").read_bytes(), (ROOT / "wren" / "data" / "cat" / "sheet.png").read_bytes(),
+                         "run: python -m wren.pixelcat")
+        for a in ("sit", "walk", "run", "sleep", "groom", "dangle", "happy", "sad", "alert", "work", "bat", "fx_heart", "fx_yarn"):
+            self.assertIn(a, meta["animations"])
+        ET.fromstring(pixelcat.logo_svg())
+        ET.fromstring(pixelcat.favicon_svg())
+
+    def test_brain_wanders_perches_and_falls(self):
+        from wren.pet import Ledge, Pet
+        scr, floor, win = (0, 0, 1920, 1040), Ledge(0, 1920, 1040), Ledge(400, 1200, 300, "window")
+        p = Pet(x=900, y=200, seed=7)
+        seen, on_window = set(), False
+        for i in range(9000):
+            p.step(0.02, [floor, win] if i < 6000 else [floor], scr, pointer=(5, 5))
+            seen.add(p.state)
+            on_window |= p.ledge is win
+            self.assertTrue(0 <= p.x <= 1920 and p.y <= 1041)
+            p.frame()
+        self.assertTrue(on_window)
+        self.assertEqual(p.ledge.kind, "floor")
+        self.assertTrue({"walk", "sit", "land"} <= seen)
+
+    def test_drag_throw_pet_play(self):
+        from wren.pet import Ledge, Pet
+        scr, floor, win = (0, 0, 1920, 1040), Ledge(0, 1920, 1040), Ledge(400, 1200, 300, "window")
+        p = Pet(x=500, y=1040, seed=3)
+        p.ledge = floor
+        p.grab(500, 990)
+        self.assertEqual(p.frame()[0], "dangle")
+        for k in range(6):
+            p.drag(500 + 40 * k, 900 - 30 * k, k * 0.016)
+        p.release()
+        self.assertGreater(p.vx, 0)
+        for _ in range(500):
+            p.step(0.02, [floor], scr)
+        self.assertEqual(p.y, 1040)
+        p.set("sit", 5)
+        for k in range(30):
+            p.hover(p.x + (15 if k % 2 else -15), p.y - 40, k * 0.03)
+        self.assertGreaterEqual(p.hearts, 1)
+        self.assertTrue(any(f[0] == "heart" for f in p.fx))
+        p.set_play("yarn", scr)
+        p.toy.x, p.toy.y, p.toy.vx, p.toy.vy = 900, 300, 0, 0
+        reached = False
+        for _ in range(400):
+            p.step(0.02, [floor, win], scr)
+            reached |= p.ledge is win
+        self.assertTrue(reached, "Byte should leap up after a toy on a window")
+
+    def test_moods_drive_byte(self):
+        from wren.pet import Ledge, Pet
+        scr, floor = (0, 0, 1000, 800), Ledge(0, 1000, 800)
+        for mood, state in (("working", "work"), ("happy", "happy"), ("sad", "sad"), ("alert", "alert"), ("sleep", "sleep")):
+            p = Pet(x=400, y=800, seed=1)
+            p.ledge = floor
+            p.set("sit", 3)
+            p.step(0.02, [floor], scr, mood=mood)
+            self.assertEqual(p.state, state, mood)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_web_byte_smoke(self):
+        r = subprocess.run(["node", str(ROOT / "tests" / "pet_smoke.js")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_pitch_timer(self):
+        import io
+        from wren.pitch import plan, rehearse
+        self.assertEqual([round(s) for _, s in plan(3)], [36, 90, 36, 18])
+        t, moods = [0.0], []
+        r = rehearse(1, ["a"], clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s), out=io.StringIO(),
+                     on_mood=lambda m, secs: moods.append(m), tick=1)
+        self.assertEqual((len(r["sections"]), moods), (4, ["alert", "happy"]))
+
+    def test_scout_ranking(self):
+        from wren import scout
+        data = {"hackathons": [
+            {"title": "Smart Mobility Hack", "url": "u1", "themes": [{"name": "IoT"}, {"name": "Social Good"}],
+             "displayed_location": {"location": "Online"}, "time_left_to_submission": "12 days left",
+             "registrations_count": 210, "prize_amount": "$<span>5,000</span>", "submission_period_dates": "Dec 1 - 20"},
+            {"title": "Crypto Trading Bonanza", "url": "u2", "themes": [{"name": "Blockchain"}],
+             "displayed_location": {"location": "New York"}, "time_left_to_submission": "1 day left", "registrations_count": 5000}]}
+        got = scout.rank(scout.fetch("", fetch=lambda url, **kw: json.dumps(data)), ["iot", "python"])
+        self.assertEqual(got[0]["title"], "Smart Mobility Hack")
+        self.assertIn("online", got[0]["why"])
+        self.assertTrue(any("prizes $5,000" in w for w in got[0]["why"]))
+
+    @unittest.skipUnless(__import__("importlib").util.find_spec("tkinter") and
+                         (os.name == "nt" or sys.platform == "darwin" or os.environ.get("DISPLAY")),
+                         "needs Tk and a display")
+    def test_real_desktop_pet(self):
+        """Opens Byte for real, drags/throws it, pets it, plays, and checks no Tk callback errored."""
+        grant_all()
+        from wren import desktop_pet
+
+        class FakeClient:
+            base, token = "http://127.0.0.1:1", "x"
+
+            def call(self, method, path, body=None, timeout=5):
+                return {"hack": {"left": "0h 40m", "left_seconds": 2400, "milestone": "m"},
+                        "events": [{"t": __import__("time").time(), "kind": "mood", "msg": "happy:2"}]}
+
+        steps = {"n": 0}
+
+        def script(pet, now, ledges, area):
+            steps["n"] += 1
+            n = steps["n"]
+            if n == 20:
+                pet.grab(pet.x, pet.y - 60)
+            elif 20 < n < 30:
+                pet.drag(pet.x + 15, pet.y - 80, now)
+            elif n == 30:
+                pet.release()
+            elif n == 60:
+                pet.set_play("yarn", area)
+            elif n == 90:
+                pet.set_play("laser", area)
+            elif n == 110:
+                pet.hearts += 1
+
+        res = desktop_pet.run(quit_after_ms=4000, client=FakeClient(), script=script)
+        self.assertEqual(res["errors"], [])
+        self.assertGreater(steps["n"], 60, "the animation loop barely ran")
+
+
 class Packaging(unittest.TestCase):
     def test_vsix(self):
         import importlib.util
@@ -555,6 +693,15 @@ class Packaging(unittest.TestCase):
     def test_extension_smoke(self):
         r = subprocess.run(["node", str(ROOT / "tests" / "ext_smoke.js")], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_wren_test_wrapper_exit_codes(self):
+        env = dict(os.environ, PYTHONPATH=str(ROOT))
+        ok = subprocess.run([sys.executable, "-m", "wren", "test", "--", sys.executable, "-c", "print('hi')"],
+                            capture_output=True, text=True, env=env, timeout=60)
+        bad = subprocess.run([sys.executable, "-m", "wren", "test", "--", sys.executable, "-c", "raise SystemExit(3)"],
+                             capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual((ok.returncode, bad.returncode), (0, 3))
+        self.assertIn("tests passed", ok.stdout)
 
     def test_cli_help(self):
         from wren.cli import main

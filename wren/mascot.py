@@ -50,6 +50,108 @@ def ensure_engine(project=None) -> Client:
     return cl
 
 
+
+def build_chat_panel(tk, root, client, accent, state, anchor):
+    """Chat bubble shared by the vector mascot and Byte the pixel cat.
+    anchor() -> (x, y, width) of the mascot window; state needs keys panel/busy."""
+    def toggle_panel():
+        sw = root.winfo_screenwidth()
+        ax, ay, size = anchor()
+        if state["panel"] is not None and state["panel"].winfo_exists():
+            state["panel"].destroy()
+            state["panel"] = None
+            return
+        pw, ph = 380, 420
+        px = max(8, min(sw - pw - 8, ax + size - pw))
+        py = max(8, ay - ph - 8)
+        top = tk.Toplevel(root)
+        top.overrideredirect(True)
+        top.attributes("-topmost", True)
+        top.geometry(f"{pw}x{ph}+{px}+{py}")
+        top.configure(bg="#161616")
+        state["panel"] = top
+        hdr = tk.Frame(top, bg="#161616")
+        hdr.pack(fill="x", padx=10, pady=(8, 2))
+        tk.Label(hdr, text="Wren", fg=accent, bg="#161616", font=("Segoe UI", 12, "bold")).pack(side="left")
+        tk.Button(hdr, text="✕", command=toggle_panel, bg="#161616", fg="#aaa", bd=0, activebackground="#222").pack(side="right")
+        out = tk.Text(top, wrap="word", bg="#1f1f1f", fg="#ececec", bd=0, padx=8, pady=8,
+                      font=("Segoe UI", 10), height=14, insertbackground="#ececec")
+        out.pack(fill="both", expand=True, padx=10)
+        refs_bar = tk.Frame(top, bg="#161616")
+        refs_bar.pack(fill="x", padx=10)
+        entry = tk.Entry(top, bg="#232323", fg="#ececec", insertbackground="#ececec", bd=0, font=("Segoe UI", 11))
+        entry.pack(fill="x", padx=10, pady=6, ipady=6)
+        entry.focus_set()
+        btns = tk.Frame(top, bg="#161616")
+        btns.pack(fill="x", padx=10, pady=(0, 10))
+
+        def show(text, refs=()):
+            out.delete("1.0", "end")
+            out.insert("end", text)
+            for w in refs_bar.winfo_children():
+                w.destroy()
+            for r in list(refs)[:4]:
+                tk.Button(refs_bar, text=f"Show me · {r['label']}", bg="#161616", fg=accent, bd=1, relief="solid",
+                          command=lambda r=r: threading.Thread(target=lambda: client.call("POST", "/reveal", r), daemon=True).start()
+                          ).pack(side="left", padx=(0, 4), pady=2)
+
+        def run_bg(fn):
+            state["busy"] = True
+            show("Thinking…")
+
+            def work():
+                try:
+                    text, refs = fn()
+                except Exception as e:  # noqa: BLE001
+                    text, refs = f"⚠ {e}", []
+                state["busy"] = False
+                root.after(0, lambda: show(text, refs))
+            threading.Thread(target=work, daemon=True).start()
+
+        def ask(_e=None):
+            q = entry.get().strip()
+            if not q:
+                return
+            entry.delete(0, "end")
+            run_bg(lambda: (lambda r: (r["answer"], r["refs"]))(client.call("POST", "/ask", {"question": q})))
+
+        def research():
+            q = entry.get().strip()
+            if not q:
+                return show("Type a problem statement or track first, then press Research.")
+            entry.delete(0, "end")
+
+            def go():
+                job = client.call("POST", "/research", {"topic": q})["job"]
+                while True:
+                    j = client.call("GET", f"/jobs/{job}", timeout=10)
+                    if j["status"] != "running":
+                        return (j.get("markdown") or j.get("error", "?"))[:6000] + f"\n\nSaved: {j.get('report', '')}", []
+                    root.after(0, lambda s=j["stage"]: show(f"Researching… {s}"))
+                    time.sleep(1.5)
+            run_bg(go)
+
+        def prompt():
+            q = entry.get().strip()
+            if q:
+                run_bg(lambda: (client.call("POST", "/prompt", {"description": q})["prompt"], []))
+
+        def review():
+            run_bg(lambda: (lambda r: (r["markdown"][:6000], [
+                {"file": f["file"], "line": f["line"], "label": f"{f['file'].split('/')[-1]}:{f['line']}"} for f in r["builtin"][:4]
+            ]))(client.call("POST", "/review", {})))
+
+        entry.bind("<Return>", ask)
+        for label, fn in (("Ask", ask), ("Research", research), ("Prompt Pro", prompt), ("Review", review),
+                          ("🎤 Voice", lambda: webbrowser.open(f"{client.base}/hud?token={client.token}"))):
+            tk.Button(btns, text=label, command=fn, bg=accent if label == "Ask" else "#232323",
+                      fg="#1c1c1c" if label == "Ask" else "#ececec", bd=0, padx=8, pady=4).pack(side="left", padx=(0, 5))
+        show("Hi! Ask me about your project, paste a problem statement and press Research, "
+             "or describe a task for Prompt Pro.")
+
+    return toggle_panel
+
+
 def run(project=None, quit_after_ms: int | None = None, client=None):
     try:
         import tkinter as tk
@@ -144,98 +246,7 @@ def run(project=None, quit_after_ms: int | None = None, client=None):
             toggle_panel()
 
     # ---- chat bubble ----
-    def toggle_panel():
-        if state["panel"] is not None and state["panel"].winfo_exists():
-            state["panel"].destroy()
-            state["panel"] = None
-            return
-        pw, ph = 380, 420
-        px = max(8, min(sw - pw - 8, root.winfo_x() + size - pw))
-        py = max(8, root.winfo_y() - ph - 8)
-        top = tk.Toplevel(root)
-        top.overrideredirect(True)
-        top.attributes("-topmost", True)
-        top.geometry(f"{pw}x{ph}+{px}+{py}")
-        top.configure(bg="#161616")
-        state["panel"] = top
-        hdr = tk.Frame(top, bg="#161616")
-        hdr.pack(fill="x", padx=10, pady=(8, 2))
-        tk.Label(hdr, text="Wren", fg=accent, bg="#161616", font=("Segoe UI", 12, "bold")).pack(side="left")
-        tk.Button(hdr, text="✕", command=toggle_panel, bg="#161616", fg="#aaa", bd=0, activebackground="#222").pack(side="right")
-        out = tk.Text(top, wrap="word", bg="#1f1f1f", fg="#ececec", bd=0, padx=8, pady=8,
-                      font=("Segoe UI", 10), height=14, insertbackground="#ececec")
-        out.pack(fill="both", expand=True, padx=10)
-        refs_bar = tk.Frame(top, bg="#161616")
-        refs_bar.pack(fill="x", padx=10)
-        entry = tk.Entry(top, bg="#232323", fg="#ececec", insertbackground="#ececec", bd=0, font=("Segoe UI", 11))
-        entry.pack(fill="x", padx=10, pady=6, ipady=6)
-        entry.focus_set()
-        btns = tk.Frame(top, bg="#161616")
-        btns.pack(fill="x", padx=10, pady=(0, 10))
-
-        def show(text, refs=()):
-            out.delete("1.0", "end")
-            out.insert("end", text)
-            for w in refs_bar.winfo_children():
-                w.destroy()
-            for r in list(refs)[:4]:
-                tk.Button(refs_bar, text=f"Show me · {r['label']}", bg="#161616", fg=accent, bd=1, relief="solid",
-                          command=lambda r=r: threading.Thread(target=lambda: client.call("POST", "/reveal", r), daemon=True).start()
-                          ).pack(side="left", padx=(0, 4), pady=2)
-
-        def run_bg(fn):
-            state["busy"] = True
-            show("Thinking…")
-
-            def work():
-                try:
-                    text, refs = fn()
-                except Exception as e:  # noqa: BLE001
-                    text, refs = f"⚠ {e}", []
-                state["busy"] = False
-                root.after(0, lambda: show(text, refs))
-            threading.Thread(target=work, daemon=True).start()
-
-        def ask(_e=None):
-            q = entry.get().strip()
-            if not q:
-                return
-            entry.delete(0, "end")
-            run_bg(lambda: (lambda r: (r["answer"], r["refs"]))(client.call("POST", "/ask", {"question": q})))
-
-        def research():
-            q = entry.get().strip()
-            if not q:
-                return show("Type a problem statement or track first, then press Research.")
-            entry.delete(0, "end")
-
-            def go():
-                job = client.call("POST", "/research", {"topic": q})["job"]
-                while True:
-                    j = client.call("GET", f"/jobs/{job}", timeout=10)
-                    if j["status"] != "running":
-                        return (j.get("markdown") or j.get("error", "?"))[:6000] + f"\n\nSaved: {j.get('report', '')}", []
-                    root.after(0, lambda s=j["stage"]: show(f"Researching… {s}"))
-                    time.sleep(1.5)
-            run_bg(go)
-
-        def prompt():
-            q = entry.get().strip()
-            if q:
-                run_bg(lambda: (client.call("POST", "/prompt", {"description": q})["prompt"], []))
-
-        def review():
-            run_bg(lambda: (lambda r: (r["markdown"][:6000], [
-                {"file": f["file"], "line": f["line"], "label": f"{f['file'].split('/')[-1]}:{f['line']}"} for f in r["builtin"][:4]
-            ]))(client.call("POST", "/review", {})))
-
-        entry.bind("<Return>", ask)
-        for label, fn in (("Ask", ask), ("Research", research), ("Prompt Pro", prompt), ("Review", review),
-                          ("🎤 Voice", lambda: webbrowser.open(f"{client.base}/hud?token={client.token}"))):
-            tk.Button(btns, text=label, command=fn, bg=accent if label == "Ask" else "#232323",
-                      fg="#1c1c1c" if label == "Ask" else "#ececec", bd=0, padx=8, pady=4).pack(side="left", padx=(0, 5))
-        show("Hi! Ask me about your project, paste a problem statement and press Research, "
-             "or describe a task for Prompt Pro.")
+    toggle_panel = build_chat_panel(tk, root, client, accent, state, lambda: (root.winfo_x(), root.winfo_y(), size))
 
     menu = tk.Menu(root, tearoff=0)
     menu.add_command(label="Open chat", command=toggle_panel)

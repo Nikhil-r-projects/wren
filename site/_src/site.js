@@ -40,6 +40,7 @@
   // toast + copy buttons
   window.toast = (t) => { const el = $(".toast"); if (!el) return; el.textContent = t; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => (el.style.display = "none"), 1800); };
   $$("pre").forEach((pre) => {
+    if (pre.closest(".mockwin")) return;
     const b = document.createElement("button"); b.className = "icon-btn copy"; b.type = "button"; b.textContent = "Copy";
     b.onclick = async () => { try { await navigator.clipboard.writeText(pre.querySelector("code")?.innerText || pre.innerText); b.textContent = "Copied!"; } catch { b.textContent = "Select & copy"; } setTimeout(() => (b.textContent = "Copy"), 1500); };
     pre.appendChild(b);
@@ -76,18 +77,30 @@
 
   // hero: the bird acts out what Wren does (click it to skip ahead)
   const hero = $("#heroMascot"), bubble = $("#heroBubble");
-  if (hero && bubble) {
+  if (hero && bubble && window.WrenPet && window.WREN_CAT) {
     const beats = [["idle", "“Only 5% of drivers will install this. Who's the real user — the traffic police?”"],
       ["working", "Reading 9 sources… scoring how far each one can be trusted."],
       ["alert", "Found it already built: namma-traffic. Name it before the judges do."],
       ["happy", "New angle survives the critique. Judge score 8.1 — build it!"],
-      ["sleep", "zz… (move your mouse — I wake up)"]];
-    const bird = window.WrenMascot.live(hero, { name: "wren" });
-    let i = 0, timer;
-    const show = () => { const [st, line] = beats[i % beats.length]; bird.set({ state: st }); bubble.classList.remove("in"); void bubble.offsetWidth; bubble.textContent = line; bubble.classList.add("in"); };
-    const next = () => { i++; show(); clearTimeout(timer); timer = setTimeout(next, 3800); };
-    hero.addEventListener("click", next);
+      ["idle", "Psst — drag me, pet me, or come play →"]];
+    const cv = document.createElement("canvas"); hero.appendChild(cv);
+    const ctx = cv.getContext("2d"), img = new Image(); img.src = "assets/cat/sheet.png";
+    const pet = new WrenPet.Pet(window.WREN_CAT, { x: 120, y: 10, scale: 4 });
+    let W = 0, H = 0, i = 0, timer, last = performance.now(), mood = "idle", press = null, drag = false, pointer = null;
+    const fit = () => { const r = hero.getBoundingClientRect(), d = devicePixelRatio || 1; W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; cv.style.width = W + "px"; cv.style.height = H + "px"; ctx.setTransform(d, 0, 0, d, 0, 0); pet.scale = Math.max(3, Math.min(5, Math.round(W / 70))); };
+    fit(); addEventListener("resize", fit);
+    const show = () => { const [st, line] = beats[i % beats.length]; mood = st; bubble.classList.remove("in"); void bubble.offsetWidth; bubble.textContent = line; bubble.classList.add("in"); };
+    const next = () => { i++; show(); clearTimeout(timer); timer = setTimeout(next, 4200); };
+    const loc = (e) => { const r = hero.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    hero.addEventListener("pointerdown", (e) => { const [x, y] = loc(e); if (pet.hit(x, y)) { press = [x, y]; hero.setPointerCapture(e.pointerId); } });
+    hero.addEventListener("pointermove", (e) => { const [x, y] = loc(e); pointer = [x, y]; const t = performance.now() / 1000;
+      if (press && !drag && Math.abs(x - press[0]) + Math.abs(y - press[1]) > 5) { drag = true; pet.grab(x, y); }
+      if (drag) pet.drag(x, y, t); else pet.hover(x, y, t); });
+    hero.addEventListener("pointerup", () => { if (drag) pet.release(); else if (press) next(); press = null; drag = false; });
     hero.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); next(); } });
-    show(); timer = setTimeout(next, 3800);
+    const loop = (now) => { const dt = (now - last) / 1000; last = now;
+      pet.step(dt, [new WrenPet.Ledge(10, W - 10, H - 6, "floor")], [0, 0, W, H], pointer, mood === "idle" ? "idle" : mood);
+      ctx.clearRect(0, 0, W, H); if (img.complete) WrenPet.draw(ctx, pet, img); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop); show(); timer = setTimeout(next, 4200);
   }
 })();

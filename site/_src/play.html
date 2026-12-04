@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Play with Byte — Wren's desktop cat</title>
+<meta name="description" content="Meet Byte, Wren's pixel-art desktop cat. Pick it up, throw it, pet it, play with a laser pointer, yarn ball or toy mouse, and watch it hop onto your windows.">
+__HEAD__
+<style>
+.playwrap{max-width:1180px;margin:0 auto;padding:18px 20px 40px}
+.desk{position:relative;height:min(64vh,560px);border-radius:18px;overflow:hidden;border:1px solid var(--line);
+  background:radial-gradient(900px 500px at 70% 10%,#33405a,#1b2130 60%,#141821);touch-action:none;user-select:none}
+.desk canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.taskbar{position:absolute;left:0;right:0;bottom:0;height:34px;background:rgba(14,16,22,.9);border-top:1px solid #2a2f3a;display:flex;align-items:center;justify-content:center;gap:8px}
+.taskbar i{width:20px;height:20px;border-radius:5px;background:#3a4253;display:block}
+.mockwin{position:absolute;left:18%;top:32%;width:46%;min-width:260px;height:46%;background:#1e1e1e;border:1px solid #333;border-radius:10px;box-shadow:0 20px 50px rgba(0,0,0,.5);overflow:hidden}
+.mockwin .bar{height:30px;background:#2b2b2b;display:flex;align-items:center;gap:6px;padding:0 10px;cursor:grab;color:#bbb;font-size:12.5px}
+.mockwin .bar span{width:10px;height:10px;border-radius:50%}
+.mockwin pre{margin:0;padding:12px 14px;font:12.5px/1.6 ui-monospace,Consolas,monospace;color:#cfcfcf;background:none;border:0;white-space:pre-wrap}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 6px;align-items:center}
+.tools button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:99px;padding:7px 13px;cursor:pointer;font:inherit;font-size:.92rem}
+.tools button:hover{border-color:var(--acc)}.tools button[aria-pressed=true]{background:var(--acc);color:#1c1c1c;border-color:var(--acc)}
+.tools .sep{width:1px;height:24px;background:var(--line);margin:0 4px}
+.hud{position:absolute;right:12px;top:10px;background:rgba(0,0,0,.45);color:#fff;border-radius:99px;padding:4px 10px;font-size:13px}
+.say{position:absolute;background:#fff;color:#1c1c1c;border-radius:12px;padding:8px 11px;font-size:13px;max-width:220px;box-shadow:0 8px 20px rgba(0,0,0,.3);display:none;pointer-events:none}
+.tips{color:var(--mute);font-size:.95rem}
+</style>
+</head>
+<body>
+__HEADER__
+<main id="main">
+<section class="playwrap" id="play">
+  <div class="kicker">Meet Byte</div>
+  <h1 style="margin:.1em 0 .2em">Play with Byte.</h1>
+  <p class="lede" style="margin-top:0">This is Wren's desktop cat. On your computer it lives on top of every window and perches on the one you're using. Try it here.</p>
+  <div class="tools" role="toolbar" aria-label="Play with Byte">
+    <button type="button" data-play="laser" aria-pressed="false">🔴 Laser</button>
+    <button type="button" data-play="yarn" aria-pressed="false">🧶 Yarn ball</button>
+    <button type="button" data-play="mouse" aria-pressed="false">🐭 Toy mouse</button>
+    <button type="button" id="treat">🐟 Treat</button>
+    <button type="button" id="nap">💤 Nap</button>
+    <span class="sep" aria-hidden="true"></span>
+    <button type="button" data-mood="working">Wren is thinking</button>
+    <button type="button" data-mood="happy">Tests passed</button>
+    <button type="button" data-mood="sad">Tests failed</button>
+    <button type="button" data-mood="alert">Final hour</button>
+    <span class="sep" aria-hidden="true"></span>
+    <label for="size" style="margin:0;font-weight:600">Size</label><input id="size" type="range" min="2" max="5" value="3" style="width:110px">
+  </div>
+  <div class="desk" id="desk" aria-label="A pretend desktop with Byte the cat">
+    <div class="mockwin" id="mockwin"><div class="bar" id="mockbar"><span style="background:#ff5f57"></span><span style="background:#febc2e"></span><span style="background:#28c840"></span>&nbsp; research.md — drag me</div>
+<pre>## How it breaks in the real world
+- rules-ignored — most drivers ignore signals
+  when nobody watches → target the police
+- partial-adoption — only 5–10% will install
+- gaming-rewards — fake reports, GPS spoofing
+
+## The angle
+Build the tool for the authority side…</pre></div>
+    <canvas id="cv"></canvas>
+    <div class="taskbar" aria-hidden="true"><i></i><i style="background:#2f6fd6"></i><i></i><i></i></div>
+    <div class="hud" id="hud">♥ 0</div>
+    <div class="say" id="say"></div>
+  </div>
+  <p class="tips"><b>Drag</b> Byte by the scruff and throw it · <b>wiggle</b> your mouse over it to pet · <b>click</b> to say hi · <b>double-click</b> to chat (on your desktop that opens Wren) · drag the window and Byte will hop on.</p>
+<pre><code>wren mascot        # Byte on your real desktop (Windows · macOS · Linux)
+wren test -- npm test   # Byte celebrates passing tests and sulks at failures</code></pre>
+</section>
+</main>
+__FOOTER__
+<script>
+(function(){
+const desk=document.getElementById("desk"),cv=document.getElementById("cv"),ctx=cv.getContext("2d"),say=document.getElementById("say"),hud=document.getElementById("hud");
+const mw=document.getElementById("mockwin"),bar=document.getElementById("mockbar");
+const img=new Image();img.src="assets/cat/sheet.png";
+const pet=new WrenPet.Pet(window.WREN_CAT,{x:200,y:40,scale:3});window.__byte=pet;
+let W=0,H=0,pointer=null,mood="idle",moodUntil=0,last=performance.now(),press=null,dragging=false,toyDrag=null,clickTimer=null;
+function size(){const r=desk.getBoundingClientRect(),d=window.devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0)}
+addEventListener("resize",size);size();
+function ledges(){const floor=new WrenPet.Ledge(0,W,H-34,"floor");const r=mw.getBoundingClientRect(),d=desk.getBoundingClientRect();
+ return [floor,new WrenPet.Ledge(r.left-d.left+6,r.right-d.left-6,r.top-d.top,"window")]}
+function local(e){const r=desk.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
+function speak(t){say.textContent=t;say.style.display="block";clearTimeout(speak.t);speak.t=setTimeout(()=>say.style.display="none",2200)}
+desk.addEventListener("pointerdown",e=>{if(e.target.closest("#mockbar"))return;const [x,y]=local(e);
+  if(pet.toy&&Math.hypot(x-pet.toy.x,y-pet.toy.y+12*pet.scale)<14*pet.scale){pet.toy.held=true;toyDrag=[[x,y,performance.now()/1000]];desk.setPointerCapture(e.pointerId);return}
+  if(pet.hit(x,y)){press=[x,y,performance.now()/1000];dragging=false;desk.setPointerCapture(e.pointerId)}});
+desk.addEventListener("pointermove",e=>{if(wd)return;const [x,y]=local(e);pointer=[x,y];const t=performance.now()/1000;
+  if(toyDrag&&pet.toy){pet.toy.x=x;pet.toy.y=y+4*pet.scale;toyDrag=toyDrag.concat([[x,y,t]]).slice(-5);return}
+  if(press&&!dragging&&Math.abs(x-press[0])+Math.abs(y-press[1])>5){dragging=true;pet.grab(x,y)}
+  if(dragging)pet.drag(x,y,t);else if(!press)pet.hover(x,y,t)});
+desk.addEventListener("pointerup",e=>{
+  if(toyDrag&&pet.toy){const h=toyDrag,dt=Math.max(1e-3,h[h.length-1][2]-h[0][2]);if(h.length>1){pet.toy.vx=Math.max(-1800,Math.min(1800,(h[h.length-1][0]-h[0][0])/dt));pet.toy.vy=Math.max(-1800,Math.min(1800,(h[h.length-1][1]-h[0][1])/dt))}pet.toy.held=false;toyDrag=null;return}
+  if(dragging){pet.release();speak("Mrrp! Put me down gently 😾")}
+  else if(press){clearTimeout(clickTimer);clickTimer=setTimeout(()=>{pet.poke();speak(["Meow!","Mrrp?","*purrs*","Did you test that?"][Math.floor(Math.random()*4)])},240)}
+  press=null;dragging=false});
+desk.addEventListener("dblclick",()=>{clearTimeout(clickTimer);speak("On your desktop this opens Wren chat: ask, research, Prompt Pro, review, voice.")});
+desk.addEventListener("pointerleave",()=>{pointer=null});
+// draggable mock window
+let wd=null;bar.addEventListener("pointerdown",e=>{const r=mw.getBoundingClientRect(),d=desk.getBoundingClientRect();wd=[e.clientX-r.left,e.clientY-r.top,d];bar.setPointerCapture(e.pointerId);bar.style.cursor="grabbing"});
+bar.addEventListener("pointermove",e=>{if(!wd)return;const [ox,oy,d]=wd;mw.style.left=Math.max(0,Math.min(d.width-mw.offsetWidth,e.clientX-d.left-ox))+"px";mw.style.top=Math.max(40,Math.min(d.height-120,e.clientY-d.top-oy))+"px"});
+bar.addEventListener("pointerup",()=>{wd=null;bar.style.cursor="grab"});
+// toolbar
+document.querySelectorAll("[data-play]").forEach(b=>b.onclick=()=>{const m=pet.play===b.dataset.play?null:b.dataset.play;pet.setPlay(m);
+  document.querySelectorAll("[data-play]").forEach(x=>x.setAttribute("aria-pressed",x.dataset.play===m));
+  if(m==="laser")speak("Move your mouse — I'll chase the dot!");if(m==="yarn"||m==="mouse")speak("Throw it! Drag the toy and let go.")});
+document.getElementById("treat").onclick=()=>{pet.set("happy",2);pet.fx.push(["heart",pet.x,pet.y-34*pet.scale,1.4]);speak("Yum! 🐟")};
+document.getElementById("nap").onclick=()=>{pet.set("sleep",12);speak("zz…")};
+document.querySelectorAll("[data-mood]").forEach(b=>b.onclick=()=>{mood=b.dataset.mood;moodUntil=performance.now()+(mood==="working"?5000:3500);
+  speak({working:"Wren is researching… I'm on it 💻",happy:"All tests passed! 🎉",sad:"3 tests failed… 😿",alert:"Less than an hour left! ⏰"}[mood])});
+document.getElementById("size").oninput=e=>pet.scale=+e.target.value;
+function frame(now){const dt=(now-last)/1000;last=now;if(now>moodUntil)mood="idle";
+  pet.step(dt,ledges(),[0,0,W,H],pointer,mood);
+  ctx.clearRect(0,0,W,H);if(img.complete)WrenPet.draw(ctx,pet,img,{pointer});
+  hud.textContent="♥ "+pet.hearts+(pet.play?" · playing: "+pet.play:"");
+  if(say.style.display==="block"){say.style.left=Math.max(6,Math.min(W-230,pet.x-60))+"px";say.style.top=Math.max(6,pet.y-48*pet.scale)+"px"}
+  requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

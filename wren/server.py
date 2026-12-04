@@ -222,6 +222,12 @@ def make_handler(engine: Engine, token: str):
                 if u.path == "/reveal":
                     engine.reveal(b["file"], b.get("line", 1), b.get("note", ""))
                     return self._send(200, {"ok": True})
+                if u.path == "/mood":
+                    st = b.get("state", "happy")
+                    if st not in ("happy", "sad", "alert", "working", "sleep", "idle"):
+                        raise ValueError("unknown mood")
+                    engine.log("mood", f"{st}:{float(b.get('seconds', 4))}")
+                    return self._send(200, {"ok": True})
                 if u.path == "/remember":
                     path = engine.brain(p).remember(b["note"], b.get("title", ""))
                     return self._send(200, {"saved": str(path)})

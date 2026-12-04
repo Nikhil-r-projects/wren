@@ -238,8 +238,100 @@ def cmd_mcp(a):
 
 
 def cmd_mascot(a):
-    from wren import mascot
-    mascot.run(a.project)
+    cfg = config.load()
+    if getattr(a, "vector", False) or cfg["mascot"].get("style") == "vector":
+        from wren import mascot
+        mascot.run(a.project)
+    else:
+        from wren import desktop_pet
+        desktop_pet.run(a.project)
+
+
+def _engine_client():
+    from wren.mascot import Client
+    cfg = config.load()
+    cl = Client(int(cfg.get("port", 7373)), config.token())
+    return cl if cl.alive() else None
+
+
+def push_mood(state: str, seconds: float = 4.0) -> bool:
+    cl = _engine_client()
+    if not cl:
+        return False
+    try:
+        cl.call("POST", "/mood", {"state": state, "seconds": seconds}, timeout=3)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def cmd_mood(a):
+    ok = push_mood(a.state, a.seconds)
+    print(OK if ok else BAD, f"mood {a.state}" + ("" if ok else " (engine not running: start `wren mascot` or `wren serve`)"))
+
+
+def cmd_pitch(a):
+    from wren import pitch
+    cues = pitch.cues_from_report(config.project_dir(a.project))
+    print(ACC(f"\n Pitch rehearsal · {a.minutes:g} min") + DIM("  (Ctrl+C to stop)"))
+    try:
+        pitch.rehearse(a.minutes, cues, on_mood=lambda st, secs: push_mood(st, secs))
+    except KeyboardInterrupt:
+        print("\nstopped")
+
+
+def cmd_scout(a):
+    from wren import scout
+    if a.weekly:
+        print(scout.WEEKLY_HELP)
+        return
+    cfg = config.load()
+    skills = [s.lower() for s in (a.skills.split(",") if a.skills else cfg.get("skills", []))]
+    if not skills:
+        try:
+            skills = [l.lstrip(".") for l in Brain(a.project).summary()["languages"]]
+        except Exception:  # noqa: BLE001
+            skills = []
+        skills += ["ai", "web", "open"]
+    try:
+        found = scout.rank(scout.fetch(a.query or ""), skills, a.n)
+    except Exception as e:  # noqa: BLE001
+        raise SystemExit(f"Couldn't reach Devpost: {e}")
+    lines = []
+    for r in found:
+        lines.append(f"- [{r['title']}]({r['url']}) — score {r['score']} · {r['dates'] or ''} · {r['where'] or ''}\n  {'; '.join(r['why'])}")
+        print(f" {ACC(str(r['score']).rjust(4))}  {r['title']}\n       {DIM(r['url'])}\n       {'; '.join(r['why'])}")
+    if not found:
+        print("No open hackathons found for that search.")
+    if a.save and lines:
+        p = config.home() / "brain" / "hackathons.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"# Hackathons to consider ({time.strftime('%Y-%m-%d')})\n" + "\n".join(lines) + "\n", encoding="utf-8")
+        print(DIM(f"saved to {p}"))
+    print(DIM(f"\nskills used: {', '.join(skills)} (set yours: wren config set skills '[\"python\",\"iot\"]')"))
+
+
+def cmd_test(a):
+    """Run your test command; Byte celebrates a pass and sulks at a failure."""
+    cmd = a.command[1:] if a.command and a.command[0] == "--" else a.command
+    if not cmd:
+        root = config.project_dir(a.project)
+        if (root / "package.json").exists():
+            cmd = ["npm", "test"]
+        elif any((root / f).exists() for f in ("pytest.ini", "pyproject.toml", "setup.cfg", "tests")):
+            cmd = [sys.executable, "-m", "pytest"] if shutil.which("pytest") else [sys.executable, "-m", "unittest", "discover"]
+        else:
+            raise SystemExit("Tell me how to run your tests: wren test -- <command>")
+    push_mood("working", 600)
+    t0 = time.time()
+    try:
+        code = subprocess.call(cmd, cwd=config.project_dir(a.project), shell=(os.name == "nt" and len(cmd) == 1))
+    except FileNotFoundError:
+        code = 127
+    took = time.time() - t0
+    push_mood("happy" if code == 0 else "sad", 5)
+    print(("\n" + OK + " tests passed") if code == 0 else ("\n" + BAD + f" tests failed (exit {code})"), DIM(f"{took:.1f}s"))
+    raise SystemExit(code)
 
 
 def cmd_install_vscode(a):
@@ -314,7 +406,27 @@ def main(argv=None) -> int:
     s = sub.add_parser("serve", help="run the local engine (VS Code + mascot use it)")
     s.add_argument("--port", type=int)
     s.set_defaults(fn=cmd_serve)
-    sub.add_parser("mascot", help="floating mascot on your screen").set_defaults(fn=cmd_mascot)
+    s = sub.add_parser("mascot", help="Byte the desktop cat (or --vector for the vector mascot)")
+    s.add_argument("--vector", action="store_true")
+    s.set_defaults(fn=cmd_mascot)
+    sub.add_parser("pet", help="alias for `wren mascot`").set_defaults(fn=cmd_mascot)
+    s = sub.add_parser("mood", help="make the mascot react: happy | sad | alert | working | sleep | idle")
+    s.add_argument("state", choices=["happy", "sad", "alert", "working", "sleep", "idle"])
+    s.add_argument("--seconds", type=float, default=4.0)
+    s.set_defaults(fn=cmd_mood)
+    s = sub.add_parser("pitch", help="rehearse your pitch against the clock")
+    s.add_argument("--minutes", type=float, default=3)
+    s.set_defaults(fn=cmd_pitch)
+    s = sub.add_parser("scout", help="find open hackathons that fit your skills (Devpost)")
+    s.add_argument("query", nargs="?", default="")
+    s.add_argument("--skills", help="comma-separated, e.g. python,iot,healthcare")
+    s.add_argument("-n", type=int, default=8)
+    s.add_argument("--save", action="store_true", help="save to the second brain")
+    s.add_argument("--weekly", action="store_true", help="how to run it every week")
+    s.set_defaults(fn=cmd_scout)
+    s = sub.add_parser("test", help="run your tests; Byte celebrates or sulks (wren test -- npm test)")
+    s.add_argument("command", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=cmd_test)
     sub.add_parser("mcp", help="MCP server for Claude Code / Cursor: claude mcp add wren -- wren mcp").set_defaults(fn=cmd_mcp)
     sub.add_parser("install-vscode", help="install the VS Code extension").set_defaults(fn=cmd_install_vscode)
 

@@ -22,7 +22,7 @@ DEFAULTS = {
     "api_key_env": "WREN_API_KEY", # name of env var holding a BYO key (never store keys here)
     "port": 7373,
     "context_budget_tokens": 1800,
-    "mascot": {"character": "wren", "size": 96, "accent": "#F2A541", "corner": "bottom-right"},
+    "mascot": {"style": "pixel", "character": "wren", "size": 96, "pixel_scale": 3, "accent": "#F2A541", "corner": "bottom-right"},
     "permissions": {k: False for k in PERMISSIONS},
     "initialized": False,
 }
@@ -103,6 +103,13 @@ def import_site_config(cfg: dict, data: dict) -> dict:
         cfg["mascot"]["size"] = clamp_size(m["size"])
     if isinstance(m.get("accent"), str) and m["accent"].startswith("#") and len(m["accent"]) in (4, 7):
         cfg["mascot"]["accent"] = m["accent"]
+    if m.get("style") in ("pixel", "vector"):
+        cfg["mascot"]["style"] = m["style"]
+    if "pixel_scale" in m:
+        try:
+            cfg["mascot"]["pixel_scale"] = max(2, min(6, int(m["pixel_scale"])))
+        except (TypeError, ValueError):
+            pass
     if m.get("corner") in ("bottom-right", "bottom-left", "top-right", "top-left"):
         cfg["mascot"]["corner"] = m["corner"]
     if data.get("provider") in ("auto", "claude-code", "ollama", "openai", "anthropic", "offline"):
