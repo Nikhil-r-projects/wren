@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Customize your Wren — mascot, size, brain and specialists</title>
+<meta name="description" content="Choose your floating mascot, its colour and size, your AI brain and pinned specialists, then export a config file Wren imports in one command.">
+__HEAD__
+</head>
+<body>
+__HEADER__
+<main id="main">
+<section id="customize">
+  <div class="kicker">Your setup</div>
+  <h1>Make Wren yours.</h1>
+  <p class="lede">No account needed. Your choices are saved in this browser and exported as <code>wren.config.json</code>, which you import with one command.</p>
+  <div class="two">
+    <form id="f" novalidate>
+      <div class="errsum" id="errsum" role="alert" tabindex="-1"></div>
+      <label id="charLbl">Character</label>
+      <div class="chars" role="group" aria-labelledby="charLbl" id="chars"></div>
+
+      <label id="accLbl">Colour (one accent, kept calm)</label>
+      <div class="swatches" role="group" aria-labelledby="accLbl" id="swatches"></div>
+      <label for="hex">Or a hex colour</label>
+      <input type="text" id="hex" placeholder="#F2A541" maxlength="7" autocomplete="off" aria-describedby="hexErr">
+      <div class="err" id="hexErr"></div>
+
+      <label for="size">Size on screen: <span id="sizeOut">96</span> px</label>
+      <input type="range" id="size" min="48" max="160" step="4" value="96">
+
+      <label for="corner">Starts in corner</label>
+      <select id="corner"><option value="bottom-right">Bottom right</option><option value="bottom-left">Bottom left</option><option value="top-right">Top right</option><option value="top-left">Top left</option></select>
+
+      <label for="provider">AI brain</label>
+      <select id="provider">
+        <option value="auto">Auto (Claude Code → Ollama → offline)</option>
+        <option value="claude-code">Claude Code (your Pro plan)</option>
+        <option value="ollama">Ollama (free, local)</option>
+        <option value="openai">OpenAI-compatible key (Groq, OpenRouter, Gemini…)</option>
+        <option value="anthropic">Anthropic API key</option>
+        <option value="offline">Offline (no AI)</option>
+      </select>
+
+      <label for="pinSearch" id="pins">Pin specialists (always consulted, max 20)</label>
+      <input type="text" id="pinSearch" placeholder="Search: traffic, pitch, offline…" autocomplete="off" aria-describedby="pinErr">
+      <div class="pins" id="pinList"></div>
+      <div class="err" id="pinErr"></div>
+
+      <div class="cta">
+        <button class="btn primary" type="submit">Export wren.config.json</button>
+        <button class="btn ghost" type="button" id="resetBtn">Reset</button>
+      </div>
+      <div class="ok" id="ok" role="status" tabindex="-1">
+        <b>Saved and downloaded.</b> Now run:
+<pre><code>wren config import wren.config.json
+wren mascot</code></pre>
+      </div>
+    </form>
+    <div><div class="preview-wrap" aria-label="Preview"><div class="desk"></div><div id="preview" class="bob"></div></div>
+      <p class="lede" id="blurb" style="font-size:1rem;margin-top:12px"></p></div>
+  </div>
+</section>
+</main>
+<dialog id="confirm" aria-labelledby="cTitle">
+  <h3 id="cTitle">Reset your setup?</h3><p>This clears your choices saved in this browser. Your exported files are not affected.</p>
+  <div class="cta"><button class="btn primary" id="cYes">Reset</button><button class="btn ghost" id="cNo">Cancel</button></div>
+</dialog>
+__FOOTER__
+<script>
+(function(){
+const $=s=>document.querySelector(s),M=window.WREN_MASCOTS,S=window.WREN_SPECIALISTS,store=window.wrenStore;
+const SW=["#F2A541","#E07A5F","#81B29A","#6C9BD2","#B48EAD","#D4D4D4"];
+let st={character:"wren",accent:"#F2A541",size:96,corner:"bottom-right",provider:"auto",specialists:[]};
+try{st={...st,...JSON.parse(store.get("wren-setup")||"{}")}}catch{}
+function render(){
+  $("#chars").innerHTML=["wren","owl","cat"].map(n=>`<button type="button" class="char" aria-pressed="${st.character===n}" data-c="${n}">${mascotSVG(n,st.accent)}<div>${M[n].name}</div></button>`).join("");
+  document.querySelectorAll(".char").forEach(b=>b.onclick=()=>{st.character=b.dataset.c;render()});
+  $("#swatches").innerHTML=SW.map(c=>`<button type="button" class="sw" style="background:${c}" aria-label="Colour ${c}" aria-pressed="${st.accent.toLowerCase()===c.toLowerCase()}" data-v="${c}"></button>`).join("");
+  document.querySelectorAll(".sw").forEach(b=>b.onclick=()=>{st.accent=b.dataset.v;$("#hex").value="";render()});
+  $("#size").value=st.size;$("#sizeOut").textContent=st.size;$("#corner").value=st.corner;$("#provider").value=st.provider;
+  const p=$("#preview");p.innerHTML=mascotSVG(st.character,st.accent);p.style.width=p.style.height=(st.size*2)+"px";
+  $("#blurb").textContent=M[st.character].blurb+` Shown at ${st.size}px (preview is 2× for clarity).`;
+  store.set("wren-setup",JSON.stringify(st));
+}
+function pins(){const q=$("#pinSearch").value.toLowerCase();
+  const list=S.filter(p=>!q||p.id.includes(q)||p.line.toLowerCase().includes(q)||p.category.includes(q)).slice(0,60);
+  $("#pinList").innerHTML=list.map(p=>`<label><input type="checkbox" value="${p.id}" ${st.specialists.includes(p.id)?"checked":""}><span><b>${p.id}</b> <small>${p.category} — ${p.line.replace(/</g,"&lt;")}</small></span></label>`).join("")||"<div style='padding:6px'>No match</div>";
+  $("#pinList").querySelectorAll("input").forEach(i=>i.onchange=()=>{const on=st.specialists.includes(i.value);
+    if(i.checked&&!on){if(st.specialists.length>=20){i.checked=false;$("#pinErr").textContent="You can pin up to 20 specialists.";return}st.specialists.push(i.value)}
+    if(!i.checked)st.specialists=st.specialists.filter(x=>x!==i.value);$("#pinErr").textContent="";store.set("wren-setup",JSON.stringify(st))})}
+$("#size").oninput=e=>{st.size=+e.target.value;render()};$("#corner").onchange=e=>{st.corner=e.target.value;render()};$("#provider").onchange=e=>{st.provider=e.target.value;render()};
+$("#hex").oninput=e=>{const v=e.target.value.trim();$("#hex").classList.remove("field-bad");$("#hexErr").textContent="";if(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)){st.accent=v;render()}};
+$("#pinSearch").oninput=pins;
+$("#f").onsubmit=e=>{e.preventDefault();const errs=[];const v=$("#hex").value.trim();
+  if(v&&!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)){errs.push("Colour must be a hex code like #F2A541.");$("#hex").classList.add("field-bad");$("#hexErr").textContent="Use # followed by 3 or 6 hex digits."}
+  const es=$("#errsum");if(errs.length){es.innerHTML="<b>Please fix:</b><br>"+errs.join("<br>");es.style.display="block";es.focus();$("#ok").style.display="none";return}
+  es.style.display="none";
+  const out={version:1,mascot:{character:st.character,accent:st.accent,size:st.size,corner:st.corner},provider:st.provider,specialists:st.specialists};
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:"application/json"}));a.download="wren.config.json";a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);const ok=$("#ok");ok.style.display="block";ok.focus();toast("Exported wren.config.json")};
+const dlg=$("#confirm");$("#resetBtn").onclick=()=>dlg.showModal();$("#cNo").onclick=()=>dlg.close();
+$("#cYes").onclick=()=>{store.set("wren-setup","{}");st={character:"wren",accent:"#F2A541",size:96,corner:"bottom-right",provider:"auto",specialists:[]};dlg.close();render();pins();toast("Reset")};
+render();pins();
+})();
+</script>
+</body>
+</html>

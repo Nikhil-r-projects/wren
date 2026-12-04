@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+.wren/index.json
+.wren/cache/
+.wren/research/
+.wren/notes/
+.wren/proposals/
+.wren/hack.json
+build/
+dist/
