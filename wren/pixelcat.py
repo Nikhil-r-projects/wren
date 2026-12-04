@@ -361,6 +361,18 @@ def png_bytes(rows: list[list[tuple[int, int, int, int]]]) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
+def png_pixels(data: bytes) -> bytes:
+    """Decompressed pixel rows of a PNG we wrote (compression bytes differ between zlib versions)."""
+    i, idat = 8, b""
+    while i < len(data):
+        n = struct.unpack(">I", data[i:i + 4])[0]
+        tag = data[i + 4:i + 8]
+        if tag == b"IDAT":
+            idat += data[i + 8:i + 8 + n]
+        i += 12 + n
+    return zlib.decompress(idat)
+
+
 def build(out: Path = OUT) -> dict:
     """Write sheet.png (row 1 = facing right, row 2 = mirrored) and sheet.json."""
     anims = frames()

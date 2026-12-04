@@ -547,7 +547,8 @@ class ByteTests(unittest.TestCase):
         from wren import pixelcat
         tmp = Path(tempfile.mkdtemp())
         meta = pixelcat.build(tmp)
-        self.assertEqual((tmp / "sheet.png").read_bytes(), (ROOT / "wren" / "data" / "cat" / "sheet.png").read_bytes(),
+        self.assertEqual(pixelcat.png_pixels((tmp / "sheet.png").read_bytes()),
+                         pixelcat.png_pixels((ROOT / "wren" / "data" / "cat" / "sheet.png").read_bytes()),
                          "run: python -m wren.pixelcat")
         for a in ("sit", "walk", "run", "sleep", "groom", "dangle", "happy", "sad", "alert", "work", "bat", "fx_heart", "fx_yarn"):
             self.assertIn(a, meta["animations"])

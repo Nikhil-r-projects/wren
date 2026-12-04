@@ -100,7 +100,7 @@ wren test -- npm test   # Byte celebrates passing tests and sulks at failures</c
 const desk=document.getElementById("desk"),cv=document.getElementById("cv"),ctx=cv.getContext("2d"),say=document.getElementById("say"),hud=document.getElementById("hud");
 const mw=document.getElementById("mockwin"),bar=document.getElementById("mockbar");
 const img=new Image();img.src="assets/cat/sheet.png";
-const pet=new WrenPet.Pet(window.WREN_CAT,{x:200,y:40,scale:3});window.__byte=pet;
+const pet=new WrenPet.Pet(window.WREN_CAT,{x:200,y:40,scale:3});window.__byte=pet;window.__ledges=()=>ledges();
 let W=0,H=0,pointer=null,mood="idle",moodUntil=0,last=performance.now(),press=null,dragging=false,toyDrag=null,clickTimer=null;
 function size(){const r=desk.getBoundingClientRect(),d=window.devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0)}
 addEventListener("resize",size);size();
