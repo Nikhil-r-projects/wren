@@ -1,0 +1,616 @@
+# Wren specialist playbooks. The router loads only the 3-5 that match a task.
+# Format: ## id | category | keywords (comma)   then 2-4 "- " lines of expert guidance.
+
+## health-triage | domain | health,symptom,triage,patient,clinic
+- Position as triage or decision support, not diagnosis. Show red-flag escalation ("see a doctor now") first.
+- Validate the symptom logic with one doctor. Cite the protocol used (e.g. WHO IMCI for children).
+## health-records | domain | records,abha,abdm,fhir,ehr,prescription
+- Use ABDM / ABHA IDs and FHIR resources (Patient, Observation, MedicationRequest) so hospitals can integrate.
+- Consent artefacts and audit logs are features to show, not footnotes.
+## mental-health | domain | mental,stress,anxiety,wellbeing,counsel
+- Always show crisis helplines (Tele-MANAS 14416 in India) and never let a bot act as a therapist.
+- Measure with validated scales (PHQ-9, GAD-7) only with clear consent and privacy.
+## maternal-health | domain | pregnancy,maternal,asha,anemia,newborn
+- ASHA workers are the real users: offline forms, voice, and a sync-to-PHC dashboard.
+- High-risk flags (anemia, BP) should push escalations with a closure loop.
+## elderly-care | domain | elderly,senior,caregiver,fall,medicine
+- Caregiver app plus a near-zero-UI senior device (big button, voice, auto-call).
+- Fall detection needs a cancel window and a family-first escalation ladder.
+## pharmacy | domain | medicine,pharmacy,drug,expiry,dosage
+- Never compute doses. Read the label and refer to a pharmacist. Use OCR on strips for reminders.
+- Expiry and counterfeit checks: scan the batch code and match the manufacturer database where it exists.
+## telemedicine | domain | telemedicine,doctor,consult,video
+- Follow India's 2020 Telemedicine Practice Guidelines. Low-bandwidth audio fallback is essential.
+- Queueing plus pre-consult symptom summaries save doctor time (that's the pitch).
+## disease-surveillance | domain | outbreak,dengue,malaria,surveillance,epidemic
+- Combine passive signals (pharmacy sales, search trends) with IDSP reports. Show lead time gained.
+- Map clusters with privacy (aggregate to ward level).
+## nutrition | domain | diet,nutrition,food,malnutrition,anganwadi
+- Anganwadi workers plus growth charts (WHO z-scores). Photo-based plate logging is a demo wow.
+- Avoid calorie targets for individuals with eating risks. Focus on child growth and anaemia.
+## accessibility-blind | domain | blind,visually impaired,screen reader,braille
+- Audio-first, TalkBack-tested, haptics. Run on-device object or currency recognition offline.
+- Co-design with a visually impaired tester. Judges love a live test.
+## accessibility-deaf | domain | deaf,sign language,hearing,captions
+- Indian Sign Language datasets are small. Show honest scope (alphabet plus 50 phrases).
+- Live captions with Whisper-small on device are a strong, feasible demo.
+## fintech-upi | domain | upi,payment,merchant,qr,wallet
+- Use UPI intent / deep links (no PCI scope). Never handle PINs.
+- Merchant reconciliation and voice payment alerts are real pains for small shops.
+## fintech-credit | domain | credit,loan,lending,score,microfinance
+- Alternative credit scoring must be explainable and fair (audit by gender and region). Use Account Aggregator for consented data.
+- Collections ethics: no harassment flows. RBI digital lending guidelines apply.
+## fintech-fraud | domain | fraud,scam,phishing,mule,fake
+- Score transactions and messages with explainable rules plus a small model. Show why something was flagged.
+- Simulate attacks in the demo (fake KYC SMS, mule-account patterns).
+## fintech-literacy | domain | savings,budget,literacy,investment,sip
+- Teach through the user's own transactions (nudges), not lectures. Avoid stock tips (regulated).
+- Vernacular voice explainers for first-time investors.
+## insurance | domain | insurance,claim,policy,crop insurance
+- Claims friction is the pain: auto-fill from documents and track status.
+- Parametric triggers (rainfall, flood) remove disputes. Show the payout trigger live.
+## agri-advisory | domain | farmer,crop,advisory,agri,soil
+- Voice advisory in the local language with weather plus soil health card data. Work through FPOs and KVKs.
+- Show advice from nearby farms' outcomes to build trust.
+## agri-disease | domain | plant disease,pest,leaf,crop disease
+- PlantVillage-trained models fail in field photos. Collect 50 real photos and report field accuracy.
+- Pair the diagnosis with an affordable, locally available remedy plus a dosage label warning.
+## agri-market | domain | mandi,price,market,sell,e-nam
+- Use Agmarknet / e-NAM prices. Predicting the best day and mandi to sell is concrete value.
+- Transport cost and perishability change the answer, so include them.
+## agri-water | domain | irrigation,water,drip,groundwater,moisture
+- A soil moisture sensor plus a weather forecast leads to an SMS "irrigate / skip" call. Water saved is the metric.
+- Power-cut-aware pump scheduling.
+## supply-chain | domain | supply chain,logistics,warehouse,inventory,cold chain
+- Cold-chain breaks: a cheap temperature logger plus alerts. Show loss prevented in rupees.
+- Barcode or QR traceability. Blockchain only if multiple distrusting parties exist.
+## climate-carbon | domain | carbon,emission,footprint,climate
+- Use activity data you can verify (bills, transactions), not self-reported quizzes.
+- Show the action with the biggest impact per rupee, not a guilt score.
+## waste-management | domain | waste,garbage,segregation,recycling,plastic
+- Design for collectors and kabadiwalas: route optimisation and price discovery for recyclables.
+- Verify segregation at pickup (photo or weight). Households overreport.
+## air-quality | domain | air,pollution,aqi,pm2.5
+- Use CPCB / OpenAQ data plus low-cost sensors with calibration caveats.
+- Personal exposure routing ("cleaner route to school") beats another AQI dashboard.
+## water-quality | domain | water quality,drinking water,contamination,tds
+- Field test kits plus a photo colour reading. Map to Jal Jeevan Mission data.
+- Alert households and the panchayat with a remediation step.
+## energy | domain | solar,energy,electricity,grid,ev,battery
+- Rooftop solar feasibility from a satellite image plus bill is a strong single-screen demo.
+- EV charging: an availability plus queueing problem. Use OCPP knowledge if you touch chargers.
+## disaster | domain | flood,earthquake,disaster,cyclone,relief
+- Offline mesh or SMS, plus last-known location. Relief logistics matching needs and supplies.
+- Use IMD / NDMA alerts. Never depend on internet during the disaster.
+## traffic | domain | traffic,road,signal,congestion,accident
+- Most drivers won't change behaviour for an app. Target the traffic police (violation triage, signal timing).
+- Use CCTV or dashcam video with on-device detection. Show the evidence pipeline is admissible (timestamp, hash).
+## public-transport | domain | bus,metro,transit,commute
+- GTFS feeds plus live crowd estimates. Last-mile matching is often the real gap.
+- Women's safety and accessibility in transit are strong themes for judges.
+## parking | domain | parking,vehicle,lot
+- Occupancy from cameras or entry counts, not user check-ins (they won't).
+- Pitch to the operator (revenue), not just to drivers.
+## civic-complaints | domain | complaint,pothole,grievance,municipal,ward
+- Auto-route to the correct ward and department, merge duplicates, show the reporter the closure.
+- An officials' dashboard with SLA tracking is the adoption hook.
+## governance-schemes | domain | scheme,welfare,benefit,eligibility,government scheme
+- An eligibility finder from a few questions in the local language. Link to the official application only.
+- Document checklists reduce failed applications (that's measurable).
+## legal-aid | domain | legal,law,court,fir,rights,lawyer
+- Explain rights and procedures, cite the section, and refer to free legal aid (NALSA). No case-specific advice.
+- Use document drafting help (RTI, complaint letters) with a human-review note.
+## rti | domain | rti,transparency,information request
+- RTI drafting plus tracking deadlines (30 days) plus first-appeal templates.
+- Surface past RTI replies for reuse.
+## elections-civic | domain | voter,election,civic education
+- Stay neutral. Link only official ECI sources for dates and booths.
+- Candidate information must be factual and sourced (affidavits).
+## education-learning | domain | learning,student,tutor,course
+- An adaptive practice loop beats content dumps. Map to syllabus (NCERT / state board) chapters.
+- A teacher dashboard that saves grading time drives adoption.
+## education-assessment | domain | exam,assessment,grading,quiz
+- Auto-grading subjective answers needs rubrics plus human override. Show agreement with a teacher.
+- Anti-cheating proctoring raises privacy concerns, so prefer open-book designs.
+## education-access | domain | rural school,offline learning,low bandwidth
+- Offline content packs, Raspberry Pi school servers, SMS quizzes.
+- Shared-device mode for families with one phone.
+## skills-jobs | domain | job,skill,resume,hiring,career
+- Match on skills, not degrees. Vernacular job cards for blue-collar workers.
+- Bias audit for any ranking. Verified employers to avoid job scams.
+## gig-workers | domain | gig,delivery,driver,worker,wage
+- Earnings transparency, insurance and safety. Design for 30-second interactions.
+- Unionising and collective features are sensitive. Keep data with the workers.
+## women-safety | domain | women,safety,harassment,sos
+- Discreet triggers, trusted-circle alerts and safe-route crowd data with fake-report checks.
+- Partner with local police helplines (112) instead of a private response team.
+## child-safety | domain | child,kids,parental,school safety
+- Protect, don't surveil: age-appropriate design and minimal data on minors.
+- Bus tracking with verified staff is a concrete, adoptable feature.
+## cybersecurity-consumer | domain | phishing,scam,cyber,password,malware
+- Detect scam SMS or calls with explainable red flags and reporting to cybercrime.gov.in / 1930.
+- Teach through the attack itself (simulated phishing with a debrief).
+## cybersecurity-dev | domain | vulnerability,devsecops,secrets,sast,owasp
+- Shift-left: secrets scanning, dependency audit, OWASP Top 10 checks in CI.
+- Show fix suggestions with diffs, not just alerts.
+## privacy-tech | domain | privacy,anonymize,consent,dpdp
+- Consent manager plus data minimisation plus on-device processing. Map to DPDP Act duties.
+- Differential privacy only if you can explain epsilon in one line.
+## blockchain-real | domain | blockchain,web3,nft,smart contract,crypto
+- Ask "who are the parties that don't trust each other?" If none exist, use a database.
+- Show gas or cost and the wallet UX problem honestly. Judges have seen many token ideas.
+## ai-agents | domain | agent,autonomous,llm agent,assistant
+- Narrow the agent to one workflow with tools and guardrails. Show the human approval step.
+- Log every action. Measure task success rate on 20 test cases.
+## rag-docs | domain | rag,document,chatbot,knowledge base,pdf
+- Chunking plus citations with page numbers. Refuse when the answer isn't in the documents.
+- Evaluate on a small Q&A set and show hit rate.
+## computer-vision | domain | camera,image,detection,yolo,vision
+- Measure on your own field photos. Run on device (YOLO-nano, MobileNet) for latency and privacy.
+- Show failure cases honestly (night, rain, occlusion).
+## speech-voice | domain | voice,speech,asr,tts,call
+- Whisper or IndicConformer for ASR, plus a vernacular TTS. Latency under 2 s feels conversational.
+- Noisy environments: test with background noise.
+## nlp-indic | domain | indic,hindi,kannada,translation,multilingual
+- Use IndicTrans2 / Bhashini-style models. Test code-mixed (Hinglish) input.
+- Transliteration matters: users type Hindi in Latin script.
+## iot-sensors | domain | iot,sensor,esp32,arduino,mqtt
+- ESP32 plus MQTT plus a cheap dashboard. Deep sleep for battery. OTA updates.
+- Show the cost per unit and an enclosure plan.
+## drones | domain | drone,uav,aerial
+- DGCA rules (Digital Sky, zones) and battery or flight time limits. Use simulation in the demo.
+- Value comes from the data pipeline (mapping, spraying), not the flight.
+## robotics | domain | robot,ros,arm,autonomous robot
+- Simulate in Gazebo or Webots first. A live hardware demo needs a fallback video.
+- Safety stops and an operator override.
+## ar-vr | domain | ar,vr,xr,metaverse,3d
+- WebXR for zero install. Motion sickness and device availability limit adoption.
+- Training simulations (medical, industrial) have the clearest ROI.
+## games-learning | domain | game,gamification,serious game
+- Core loop first, rewards second. Rewards that can be gamed will be.
+- Retention metrics over 7 days beat download counts.
+## social-impact-ngo | domain | ngo,donation,volunteer,charity
+- Transparency of fund use (receipts, photos) builds donor trust. Volunteer matching needs verified NGOs.
+- NGOs have no tech staff: zero-maintenance hosting.
+## smart-city | domain | smart city,urban,infrastructure
+- Integrate with existing ICCC (command centre) feeds. City officials are the buyers.
+- Pick one service (water leaks, streetlights) and go deep.
+## tourism | domain | tourism,travel,heritage,guide
+- Offline audio guides in local languages plus crowd-level hints. Local guides as partners, not competitors.
+- Accessibility routes for heritage sites.
+## retail-msme | domain | kirana,msme,shop,retail,small business
+- Voice or photo inventory, credit (udhaar) ledger, WhatsApp catalog. ONDC for reach.
+- Owners have 2 minutes a day for your app.
+## real-estate | domain | property,rent,housing,tenant,land
+- Document verification (title, encumbrance) is the pain. Rental agreement drafting plus e-stamp links.
+- Fake listings: verify the owner.
+## manufacturing | domain | factory,manufacturing,predictive maintenance,industry 4.0
+- Vibration or current sensors plus anomaly detection give downtime avoided in rupees.
+- Shop-floor UI must work with gloves and noise.
+## space-geo | domain | satellite,remote sensing,gis,map,isro
+- Bhuvan, Sentinel-2 and Landsat are free. NDVI and change detection are hackathon-feasible.
+- Ground-truth with a few field points.
+## open-source-tools | domain | developer tool,devtool,cli,extension,ide
+- Solve one daily pain in the editor or terminal. Zero config and install in one command.
+- Plug into existing tools (git, VS Code, CI) instead of replacing them.
+## research-tools | domain | research,paper,literature,academic
+- Use free APIs (OpenAlex, arXiv, Semantic Scholar). Show citation trails and credibility.
+- Summaries must link to exact sections.
+## accessibility-general | domain | accessible,inclusive,a11y
+- Check WCAG contrast, labels and keyboard navigation. Demo with a screen reader for 10 seconds.
+- Inclusive design widens your user base, so say it in the pitch.
+## sports-fitness | domain | fitness,sport,workout,exercise,posture
+- Pose estimation (MediaPipe) for form feedback runs in the browser.
+- Avoid body-image harm. Focus on form, injury prevention and consistency.
+## media-misinformation | domain | fake news,misinformation,fact check,deepfake
+- Claim matching against fact-checker databases plus a source credibility explanation.
+- Deepfake detection is an arms race. Provenance (C2PA) and user education are more robust.
+## legal-contracts | domain | contract,clause,agreement,nda
+- Clause extraction plus risk flags with exact quotes. A lawyer reviews before signing.
+- Compare against a standard template.
+## hr-workplace | domain | hr,employee,attendance,payroll,workplace
+- Attendance via geo-fence or face raises privacy issues. Offer alternatives.
+- Grievance channels must protect anonymity.
+## food-security | domain | food waste,ration,pds,hunger
+- Surplus food redistribution needs time-critical logistics and food-safety checks.
+- PDS (ration) transparency: stock alerts and grievance links.
+## animal-welfare | domain | animal,stray,pet,wildlife,cattle
+- Stray animal reporting closes the loop with NGOs and vets. Wildlife conflict alerts for villages.
+- Cattle health via rumen sensors or photos for dairy farmers.
+## biodiversity | domain | biodiversity,species,forest,ecology
+- Species ID by photo or sound (BirdNET-style). Citizen science needs verification.
+- Forest fire early warning from FIRMS data.
+## heritage-culture | domain | culture,language preservation,folk,art
+- Record endangered languages and crafts with consent and attribution.
+- Marketplace links for artisans with fair pricing.
+## build-auth | build | login,auth,signup,oauth,session
+- Use the platform auth (Supabase, PocketBase, Firebase). Never hand-roll password storage.
+- Demo with a seeded account. Magic links fail on venue Wi-Fi email delays.
+## build-backend-fast | build | backend,api,server,database
+- PocketBase (single binary) or Supabase free tier. FastAPI or Express for custom logic.
+- Seed data script plus health endpoint before any feature work.
+## build-frontend-fast | build | frontend,ui,react,web app,dashboard
+- Vite plus React plus Tailwind plus a component kit. Mobile-first layout.
+- Build the demo screen first, then everything behind it.
+## build-mobile | build | mobile app,android,flutter,react native,pwa
+- PWA unless you need native sensors. Flutter or Expo if native is required.
+- Test on a cheap phone, not your flagship.
+## build-maps | build | map,leaflet,mapbox,geojson,location
+- Leaflet plus OpenStreetMap tiles are free. Cluster markers past 500 points.
+- Cache tiles for an offline demo.
+## build-realtime | build | realtime,websocket,live,chat,collaboration
+- Supabase Realtime or socket.io. Design for reconnects.
+- Throttle updates and show "live" freshness.
+## build-notifications | build | notification,sms,email,push,whatsapp
+- Telegram bot (free) beats SMS for demos. Web Push for PWAs.
+- Rate-limit and let users choose the frequency.
+## build-payments | build | payment,razorpay,stripe,checkout
+- Use test mode only in the demo and show the test badge. UPI intent links for India.
+- Webhooks must verify signatures.
+## build-llm-app | build | llm,gpt,claude,chat,prompt
+- System prompt plus retrieval plus output schema. Cache responses for the demo.
+- Fallback canned answers if the API rate-limits on stage.
+## build-rag | build | embeddings,vector,rag,retrieval
+- Start with BM25 (no embeddings) and add vectors only if needed. Show sources.
+- 20-question eval set before the demo.
+## build-ml-model | build | model,train,classifier,dataset
+- A baseline first (logistic regression), then a fancier model. Report precision and recall.
+- Train on Kaggle's free GPU. Ship a small exported model.
+## build-cv-pipeline | build | opencv,yolo,camera feed,video
+- Record test videos and run offline. Optimise FPS with a smaller input size.
+- Draw boxes and labels big enough for a projector.
+## build-voice-bot | build | voice bot,ivr,speech bot
+- ASR, then LLM, then TTS with streaming. Push-to-talk avoids echo problems.
+- Language selection up front.
+## build-iot-dashboard | build | mqtt,telemetry,sensor dashboard
+- MQTT broker (Mosquitto or a free HiveMQ cloud), plus Node-RED or Grafana.
+- Simulate sensors if hardware arrives late.
+## build-chrome-ext | build | chrome extension,browser extension
+- Manifest V3, minimal permissions, a content script only where needed.
+- Side panel UI for assistants.
+## build-vscode-ext | build | vscode,extension,editor plugin
+- Plain JS (no build) for hackathon speed. Webview with CSP plus postMessage.
+- Commands, a status bar item, decorations for "show me" pointers.
+## build-cli | build | cli,terminal,command line
+- argparse or click, a helpful --help, coloured output, exit codes.
+- One-command install (pipx / npx).
+## build-scraping | build | scrape,crawler,data collection
+- Respect robots.txt and terms. Prefer official APIs. Cache everything.
+- Save raw HTML snapshots for reproducibility.
+## build-data-pipeline | build | etl,pipeline,data cleaning,csv
+- pandas or DuckDB locally. Validate the schema and log dropped rows.
+- Keep raw, clean and features as separate folders.
+## build-dashboard | build | analytics,charts,kpi,visualization
+- One headline metric, then trends, then a drill-down. Avoid twelve charts.
+- Use real numbers from your pilot, even if small.
+## build-search | build | search,full text,index
+- SQLite FTS5 or Meilisearch. Typo tolerance matters for vernacular input.
+- Search-as-you-type with debounce.
+## build-file-upload | build | upload,file,image upload,storage
+- Validate type and size server-side. Store in Supabase Storage or S3-compatible storage.
+- Strip EXIF location from user photos (privacy).
+## build-offline-first | build | offline,sync,service worker,pwa offline
+- IndexedDB plus a background sync queue. Conflict rule: last-write-wins or a merge.
+- Demo by turning Wi-Fi off on stage.
+## build-i18n | build | i18n,translation,localization,language switch
+- Externalise strings on day one and use the browser language. Fonts for Indic scripts.
+- Voice beats text for low-literacy users.
+## build-accessibility | build | aria,contrast,screen reader support
+- Semantic HTML, labels and focus states. Check contrast at 4.5:1.
+- Test keyboard-only once.
+## build-testing | build | test,unit test,qa,bug
+- Test the demo path end to end. Add one smoke test in CI.
+- A "demo mode" flag with seeded data.
+## build-deploy | build | deploy,hosting,vercel,render,docker
+- Vercel or Netlify for the frontend, Render or Fly or an Oracle free VM for the backend. Deploy in hour 2, not hour 23.
+- Custom domain optional. HTTPS mandatory.
+## build-ci | build | github actions,ci,pipeline
+- Lint plus tests on push. Deploy preview on PR.
+- Keep CI under 3 minutes.
+## build-security | build | security,secrets,env,cors
+- Keys only on the server, .env in .gitignore, CORS locked, rate limits.
+- Run `wren review` (CodeRabbit or the built-in scanner) before submission.
+## build-performance | build | slow,performance,latency,optimize
+- Measure first (Lighthouse, timing logs). Cache, paginate, lazy-load.
+- Make perceived speed visible: skeleton loaders.
+## build-design-system | build | design,ui kit,theme,branding
+- One accent colour, one font pair, 8 px spacing grid. Dark mode is free goodwill.
+- Consistency beats flashiness.
+## build-animations | build | animation,motion,lottie,transition
+- Use motion to explain state changes, not to decorate. Keep it under 300 ms.
+- Respect prefers-reduced-motion.
+## build-3d-web | build | three.js,3d,webgl,model viewer
+- model-viewer or three.js with compressed glTF. Keep it under 5 MB.
+- A 3D wow moment works only if it serves the story.
+## build-api-integration | build | api,third party,integration,webhook
+- Wrap each API in one module with retries plus a mock. Record responses for the demo.
+- Watch free-tier rate limits.
+## build-db-design | build | schema,sql,postgres,tables
+- Model the 3 core entities first. Add indexes on foreign keys.
+- Migrations as files and a seed script.
+## build-geo-analytics | build | heatmap,spatial,gis analysis
+- Use H3 hexagons or ward boundaries for aggregation. PostGIS if you need queries.
+- Privacy: aggregate before display.
+## build-chatbot-whatsapp | build | whatsapp bot,telegram bot,chatbot
+- Telegram Bot API is free and instant. The WhatsApp Cloud API needs business verification (plan ahead).
+- Buttons over free text for reliability.
+## build-pdf-docs | build | pdf,report generation,ocr,document parsing
+- Use OCR (Tesseract or PaddleOCR) for scans and pdfplumber for text PDFs.
+- Generate reports with a template engine. Keep the layout simple.
+## build-auth-roles | build | admin,roles,permissions,rbac
+- Two roles max for a hackathon (user, admin). Enforce on the server.
+- Admin panel via a ready-made tool (PocketBase admin, Supabase studio).
+## build-caching | build | cache,redis,memo
+- In-memory or SQLite cache first. Redis only if you need multi-instance.
+- Cache LLM calls by prompt hash.
+## build-queue | build | queue,background job,worker,async
+- A simple DB-backed job table is fine. Show job status in the UI.
+- Idempotent jobs and retries.
+## build-email | build | email,smtp,newsletter
+- Resend or the Brevo free tier. Verify the domain or land in spam.
+- Never send real emails from a demo without consent.
+## build-analytics-privacy | build | analytics,tracking,metrics
+- Privacy-friendly (Plausible or Umami self-hosted). Count events, not people.
+- Show the one metric that proves value.
+## research-problem-framing | research | problem,define,scope,statement
+- Write who suffers, how often, how badly, and what they do today. Use one sentence each.
+- Narrow until a 24-hour build can solve one slice completely.
+## research-user-interviews | research | interview,user research,survey,validate
+- Five quick conversations beat a 100-person Google Form. Ask about the last time it happened.
+- Never ask "would you use this?" Ask what they did instead.
+## research-competitor-scan | research | competitor,existing,alternative,market
+- List the incumbents, their gap and why users still suffer. Check Devpost for past hackathon clones.
+- Your differentiator must fit in one line.
+## research-literature | research | paper,literature review,state of the art
+- 3-5 strong papers: what they did, the dataset, the metric and the limitation. Your angle fills a limitation.
+- Prefer peer-reviewed, cited and recent sources. Say why each source holds up.
+## research-data-sources | research | dataset,open data,data source
+- data.gov.in, Kaggle, OpenAlex, OSM, Bhuvan, WHO / UN. Check the license.
+- Plan synthetic data only as a clearly labelled stand-in.
+## research-feasibility | research | feasible,possible,time,scope
+- Split into must, should and could. A demo needs only the musts working end to end.
+- Kill anything that needs approvals, hardware shipping or paid APIs you don't have.
+## research-impact-metrics | research | impact,metric,kpi,measure
+- One outcome metric (time saved, money saved, lives reached), plus how you'd measure it in a pilot.
+- Back-of-envelope numbers with sources beat vague claims.
+## research-business-model | research | business,revenue,monetize,startup
+- Who pays (often not the user)? Government, CSR, B2B SaaS or freemium.
+- Cost to serve one user per month.
+## research-regulation | research | regulation,compliance,license,legal
+- Name the rule (DPDP, RBI, CDSCO, DGCA, IT Act) and your compliance step.
+- Sandbox or pilot paths exist, so mention them.
+## research-ethics | research | ethics,bias,harm,misuse
+- List the top 3 misuse scenarios and the mitigation for each.
+- Who could be hurt if it's wrong? Design for them.
+## research-scalability | research | scale,million users,growth
+- Where it breaks at 10×, 100× and 1000×. Name the bottleneck and the fix.
+- Unit economics at scale.
+## research-novelty | research | novel,unique,innovative,different
+- Combine a known solution with an ignored user group or channel (voice, offline, vernacular).
+- Or apply a method from another field (an epidemiology model for traffic, say).
+## research-sdg | research | sdg,sustainable development,un goals
+- Map to 1-2 SDG targets precisely (e.g. 3.8 Universal Health Coverage), not 10 badges.
+- Back it with an indicator you can move.
+## pitch-story | pitch | pitch,story,presentation,narrative
+- Open with one real person and one moment of pain (name, place, time). Then the cost of the status quo.
+- Then the "after" moment with your product. Then how it works. Then the ask.
+## pitch-demo-flow | pitch | demo,live demo,walkthrough
+- One path, rehearsed 5 times, with seeded data. The magic moment comes in the first 60 seconds.
+- A backup video and screenshots in the deck.
+## pitch-slides | pitch | slides,deck,ppt
+- Seven slides: problem, user, solution, demo, how it works, impact, team and next steps.
+- Big text, one idea per slide, no paragraphs.
+## pitch-qna | pitch | questions,qna,judges questions,defend
+- Prepare answers for: how is this different, how do you get users, what if it's wrong, cost, privacy, what's next.
+- Admit limits honestly. Judges reward self-awareness.
+## pitch-emotion | pitch | emotion,emotional,impact story,human
+- Use a real quote from someone you spoke to. Show a photo or a voice note (with consent).
+- End on the human outcome, not the tech.
+## pitch-video | pitch | video,demo video,submission video
+- 2 minutes: 15 s hook, 30 s problem, 60 s demo, 15 s impact. Use captions.
+- Record the screen at 1080p, use a quiet room, script it.
+## pitch-devpost | pitch | devpost,submission,writeup,readme
+- Inspiration, what it does, how we built it, challenges, accomplishments, what's next. Add GIFs.
+- Link the repo, the demo and the video. The README should have a run command.
+## pitch-time-limit | pitch | 3 minute,5 minute,timing
+- Spend 20% on the problem, 50% on the demo, 20% on impact and 10% on the ask. Rehearse with a timer.
+- Cut features from the pitch, not the story.
+## pitch-team-roles | pitch | team,presenter,roles
+- One speaker, one driver for the demo, one person for Q&A backup.
+- Introduce the team as reasons you can execute.
+## pitch-naming | pitch | name,branding,logo,tagline
+- A name you can say and spell, plus a 6-word tagline that says the outcome.
+- Check that the domain or handle is free and there's no clash with a big brand.
+## judge-rubric | judging | judging,criteria,rubric,score
+- Typical rubric: innovation, impact, technical complexity, design and UX, presentation, feasibility.
+- Score yourself honestly at hour 12 and fix the lowest score.
+## judge-sponsor-track | judging | sponsor,track,prize,api challenge
+- Sponsor tracks want their API used meaningfully. Read their judging notes. They're easier prizes.
+- Show the sponsor tech on a slide and in the demo.
+## judge-technical | judging | technical judge,architecture,code quality
+- One clean architecture diagram, a README with setup, and tests. Mention the trade-offs you made.
+- Highlight the hardest problem you solved.
+## judge-business | judging | business judge,investor,startup judge
+- Market size by bottom-up count, who pays and why now.
+- Traction: even 5 interviews or a letter of intent.
+## judge-social | judging | social impact judge,ngo judge
+- Beneficiary voice, deployment partner and sustainability after the hackathon.
+- Inclusion and safeguards.
+## judge-gov | judging | government hackathon,sih,smart india,ministry
+- Align with the ministry's problem statement wording and existing schemes and portals.
+- Show integration with government systems and the data formats they use.
+## judge-ai-hackathon | judging | ai hackathon,genai hackathon,llm hackathon
+- Judges have seen many chatbots. Show agentic tool use, evals and guardrails.
+- Explain why AI is necessary here and not a gimmick.
+## judge-hardware | judging | hardware hackathon,iot hackathon
+- A working physical demo plus a cost-per-unit slide. A failure-mode video.
+- Enclosure or prototype photos.
+## judge-design | judging | design hackathon,ux hackathon
+- User journey, before and after screens, usability test notes.
+- Accessibility checks shown.
+## judge-security | judging | ctf,security hackathon
+- Threat model, a demo of the attack and the defence, responsible disclosure notes.
+- Measurable detection rates.
+## team-hour-plan | team | plan,schedule,timeline,hours
+- Hour 0-2: scope and setup. 2-10: core path. 10-16: integrate. 16-20: polish and deploy. 20-24: pitch and video.
+- Freeze features at 75% of the time.
+## team-split | team | divide work,roles,team split,parallel
+- Split by vertical slice or by layer with a clear contract (API schema) written in hour 1.
+- One integrator merges every 2 hours.
+## team-git | team | git,merge,conflict,branch
+- Short-lived branches, merge often, never force-push main. Commit messages explain why.
+- A shared .env.example.
+## team-energy | team | tired,sleep,burnout,stress
+- Sleep 90 minutes in shifts. Hydrate. Pair on hard bugs.
+- Celebrate small wins. Morale shows in the pitch.
+## team-scope-cut | team | behind,late,running out of time,cut scope
+- Cut to the demo path. Fake the non-critical parts with seeded data and be honest about it.
+- Write "next steps" for what you cut. It becomes your roadmap slide.
+## team-debugging | team | bug,error,not working,broken
+- Reproduce, isolate, read the error, change one thing at a time.
+- Time-box it to 30 minutes, then ask for help or reroute.
+## team-mentors | team | mentor,help,feedback
+- Bring mentors a specific question plus a demo. Ask what judges here care about.
+- Ask sponsors about their API pitfalls.
+## team-remote | team | online hackathon,remote,discord
+- A shared doc plus a call room. Over-communicate status every 2 hours.
+- Record the demo early.
+## team-solo | team | solo,alone,one person
+- Pick the smallest complete idea. Use templates and ready-made backends.
+- Pitch the personal story. Solo builders earn respect.
+## team-first-hackathon | team | first hackathon,beginner,newbie
+- Pick tech you already know. Finish something end to end. Learning plus a finished demo beats an ambitious half-build.
+- Read the judging criteria before you start.
+## track-healthcare | track | healthcare track,medtech track
+- Patient safety, privacy and doctor validation are the judging lens.
+- Integrate with ABDM standards for points.
+## track-fintech | track | fintech track,banking track
+- Compliance (RBI), fraud and inclusion. Use UPI and Account Aggregator rails.
+- Show security thinking.
+## track-edtech | track | edtech track,education track
+- Learning outcomes over features. Teacher adoption story.
+- Offline and vernacular.
+## track-sustainability | track | sustainability track,climate track,green track
+- Measured impact (kg CO2, litres saved) with method notes.
+- Behaviour realism: verify actions.
+## track-smart-mobility | track | mobility track,transport track
+- Enforcement and operator buy-in. Passive data over user input.
+- Safety outcomes.
+## track-agritech | track | agritech track,agriculture track
+- Farmer trust channels and vernacular voice. Offline.
+- Price and yield impact in rupees.
+## track-open-innovation | track | open innovation,open track,any idea
+- Pick a problem you have personally seen. The authenticity wins the room.
+- Narrow scope plus a polished demo.
+## track-ai-ml | track | ai track,ml track
+- Evals, a baseline comparison and a failure analysis.
+- Responsible-AI slide.
+## track-web3 | track | web3 track,blockchain track
+- Justify decentralisation. Wallet UX. Testnet demo.
+- Real users, not just tokens.
+## track-devtools | track | devtools track,developer track
+- Install in 1 command, a live demo in the terminal or editor, a before and after on time saved.
+- Open-source license and contribution guide.
+## track-social-good | track | social good,social impact track
+- A partner NGO letter or quote. A beneficiary-centred design.
+- Sustainability after the event.
+## track-gaming | track | gaming track,game jam
+- A fun core loop in 30 seconds and a theme fit. Polish beats scope.
+- Juice: sound, feedback, animation.
+## track-iot-hardware | track | hardware track,embedded track
+- A working prototype plus a cost and power budget.
+- A backup video of the hardware working.
+## track-cybersecurity | track | security track
+- Attack demo plus a defence. Metrics. Ethics.
+- No real targets without permission.
+## track-govtech | track | govtech,egovernance track
+- Scheme alignment, data standards and accessibility for citizens.
+- Pilot path with a department.
+## track-women-empowerment | track | women empowerment,gender track
+- Safety, livelihood or health with women users in the research.
+- Privacy and discreet design.
+## track-accessibility | track | accessibility track,inclusion track
+- Co-design with users with disabilities. WCAG compliance.
+- A live assistive demo.
+## track-space | track | space track,satellite track
+- Open satellite data, a clear ground use case and a validation method.
+- Visual before and after imagery.
+## idea-twist-offline | idea | twist,different,angle
+- Make the obvious app work offline or over SMS. A new user group gets access.
+## idea-twist-voice | idea | twist,voice-first
+- Replace forms with voice in local languages, reaching low-literacy users.
+## idea-twist-passive | idea | twist,passive data,automatic
+- Remove the need for users to report by detecting automatically (sensors, transactions, cameras).
+## idea-twist-authority | idea | twist,b2g,authority side
+- Build the tool for the authority or operator instead of the citizen. They are the adoption lever.
+## idea-twist-loop | idea | twist,closure,feedback loop
+- Close the loop: show the person what happened because of them. Retention follows.
+## idea-twist-cross-domain | idea | twist,cross domain,analogy
+- Borrow a proven model from another field (airline-style overbooking for clinic slots, epidemic models for rumours).
+## idea-twist-caregiver | idea | twist,proxy user,family
+- Design for the helper (caregiver, teacher, ASHA worker) who acts on behalf of many.
+## idea-twist-trust | idea | twist,trust,verification
+- Add verification as the core feature in a space full of fakes (jobs, listings, news).
+## idea-twist-cost | idea | twist,low cost,frugal
+- Achieve 80% of an expensive solution with a phone sensor or a ₹500 device (frugal innovation).
+## idea-twist-explainable | idea | twist,explainable,transparent
+- Where others give a black-box score, show the reasons. That earns trust in high-stakes domains.
+## idea-twist-community | idea | twist,community owned,cooperative
+- Community-owned data or a cooperative model instead of a platform extracting value.
+## idea-twist-preventive | idea | twist,prevention,early warning
+- Move from reacting to preventing: predict the problem a week earlier.
+## idea-twist-micro | idea | twist,micro,tiny habit
+- Make the behaviour tiny (one tap a day) and attach it to an existing routine.
+## idea-twist-wearable | idea | twist,wearable,band
+- A cheap wearable or keychain trigger instead of an app, for moments when phones are inaccessible.
+## idea-twist-ar-guide | idea | twist,ar guidance,overlay
+- Overlay step-by-step guidance on the real world (repairs, first aid, assembly).
+## idea-twist-simulator | idea | twist,simulation,digital twin
+- A digital twin to test policies before applying them (signal timings, water distribution).
+## idea-twist-marketplace-seed | idea | twist,marketplace seed
+- Seed supply from public data so the marketplace isn't empty on day one.
+## idea-twist-privacy-first | idea | twist,privacy first,on device
+- Do it entirely on device. Privacy becomes the differentiator.
+## idea-twist-multimodal | idea | twist,multimodal,photo plus voice
+- Combine photo plus voice input so users show and tell instead of typing.
+## idea-twist-agentic | idea | twist,agentic,automation
+- Let an agent do the boring multi-step task end to end with a human approval at the risky step.
+## meta-hackathon-scout | meta | find hackathon,upcoming hackathon,devpost,unstop,mlh
+- Check Devpost, MLH, Unstop, Devfolio and HackerEarth. Filter by deadline, prize and theme fit.
+- Prefer smaller hackathons with sponsor tracks matching your stack (higher odds).
+## meta-problem-pick | meta | choose problem,which track,select statement
+- Score each statement on: your team's skills fit, real-user access, demo-ability, judge appeal and competition density.
+- Avoid the statement everyone picks unless you have a unique angle.
+## meta-post-hackathon | meta | after hackathon,continue project,startup after
+- Within a week: clean the repo, write a README, record a video, collect feedback and apply to incubators.
+- Decide: portfolio piece, open source or startup.
+## meta-portfolio | meta | resume,portfolio,github profile
+- Pin the project, add a demo GIF and README badges, and describe your role clearly.
+- Write a short blog post: problem, approach, result.
+## meta-open-source | meta | open source,license,contributors
+- MIT or Apache-2.0, CONTRIBUTING.md, good-first-issues and a code of conduct.
+- A demo GIF in the README and a one-line install.
+## meta-prompting | meta | prompt,prompt engineering,instructions
+- Give role, context, task, constraints, examples, output format and acceptance criteria.
+- Point at exact files and lines. Ask for a plan before code for big changes.
+## meta-token-saving | meta | tokens,limit,usage,cost
+- Send only relevant chunks (retrieval), use graphify graphs for big repos, summarise long threads.
+- Use small models for small tasks and big models for planning.
+## meta-code-review | meta | review,pull request,code quality
+- Review the diff for correctness, security, edge cases and tests. Run CodeRabbit CLI for a second opinion.
+- Fix critical findings before the demo, log the rest.
+## meta-architecture | meta | architecture,system design,diagram
+- Boxes for client, API, data and external services. Arrows labelled with data. Keep it on one slide.
+- Name the trade-offs.
+## meta-readme | meta | readme,documentation
+- What it is, screenshot, quick start (3 commands), features, architecture, team, license.
+- A troubleshooting section for judges running it.
+## meta-demo-data | meta | seed data,demo data,sample data
+- Realistic, local names and places. Cover the happy path plus one edge case.
+- A reset script.
+## meta-ux-copy | meta | copy,microcopy,button text,error message
+- Buttons say the outcome ("Send alert"), errors say how to fix, empty states invite action.
+## meta-risk-register | meta | risk,what could go wrong,failure
+- List the top 5 risks (technical, demo, user, legal, time), with likelihood, impact and plan B.
+## meta-ethics-checklist | meta | ethics checklist,responsible
+- Consent, data minimisation, bias, misuse, human oversight, accessibility. One line each.
