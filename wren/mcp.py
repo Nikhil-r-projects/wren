@@ -46,6 +46,25 @@ TOOLS = [
     {"name": "wren_remember",
      "description": "Save a decision or lesson to the project's second brain (.wren/notes) so future sessions know it.",
      "inputSchema": {"type": "object", "properties": {"note": {"type": "string"}, "title": {"type": "string"}}, "required": ["note"]}},
+    {"name": "wren_deep_research",
+     "description": "Deep evidence gathering: 100+ papers (OpenAlex, Crossref, arXiv, Europe PMC, Semantic Scholar, DBLP) and 50+ other sources (GitHub, HN, Stack Exchange, Wikipedia, news, Devpost), deduplicated, credibility-scored, retractions excluded. Returns coverage, themes and an evidence ledger of claims with [S#] ids. Cite ONLY those ids.",
+     "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}, "required": ["topic"]}},
+    {"name": "wren_decide",
+     "description": "Pick the winning idea: scores candidate ideas on real judging rubrics (hackathon / corporate / sih), separates certainties (corroborated claims) from uncertainties, maps assumptions by risk with a 2-hour test each, and runs a premortem.",
+     "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}, "ideas": {"type": "string", "description": "ideas separated by ';'"},
+                                                       "rubric": {"type": "string", "enum": ["hackathon", "corporate", "sih"]}}, "required": ["topic", "ideas"]}},
+    {"name": "team_context",
+     "description": "TEAM MODE. Call before writing code in a team repo: the API contract (endpoints, exact function names, field casing, error shape), which folders you may edit, your next tasks and the latest team feed.",
+     "inputSchema": {"type": "object", "properties": {"me": {"type": "string", "description": "your name in TEAM.md"}}}},
+    {"name": "team_check",
+     "description": "TEAM MODE. Scan the repo for integration breaks before pushing: renamed endpoints, client calls not in the contract, userId vs user_id, env vars missing from .env.example, edits in others' modules, stale branches.",
+     "inputSchema": {"type": "object", "properties": {"me": {"type": "string"}}}},
+    {"name": "team_feature",
+     "description": "TEAM MODE. You need something from another teammate's module (new endpoint, field, rename). Records an additive contract change and gives the owners concrete tasks via the team feed — instead of editing their files.",
+     "inputSchema": {"type": "object", "properties": {"description": {"type": "string"}, "me": {"type": "string"}}, "required": ["description"]}},
+    {"name": "team_announce",
+     "description": "TEAM MODE. Tell teammates about a change you made (to a name, a role like backend, or 'team').",
+     "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}, "to": {"type": "string"}, "me": {"type": "string"}}, "required": ["message"]}},
 ]
 
 
@@ -104,6 +123,40 @@ class Server:
 
     def wren_remember(self, note, title=""):
         return f"Saved to {self.brain().remember(note, title)}"
+
+    def _root(self):
+        from wren import team
+        return team.root(self.project)
+
+    def wren_deep_research(self, topic):
+        config.require(self.cfg, "web_research")
+        from wren import deep
+        deep.OPENALEX_KEY = self.cfg.get("research", {}).get("openalex_key", "")
+        return deep.to_markdown(deep.gather(topic))[:60000]
+
+    def wren_decide(self, topic, ideas, rubric=None):
+        config.require(self.cfg, "web_research")
+        from wren import decide
+        return decide.brief(topic, ideas, mode=rubric or self.cfg.get("research", {}).get("rubric", "hackathon"))["markdown"]
+
+    def team_context(self, me=""):
+        from wren import team
+        return team.context(me or self.cfg.get("team", {}).get("me"), self._root())
+
+    def team_check(self, me=""):
+        from wren import team
+        return team.check(self._root(), me or self.cfg.get("team", {}).get("me"))["markdown"]
+
+    def team_feature(self, description, me=""):
+        from wren import team
+        r = team.feature(description, me or self.cfg.get("team", {}).get("me"), self._root())
+        return f"Contract v{r['version']}: " + "; ".join(r["change"]) + "\n" + "\n".join(f"- {w}: {t}" for w, t in r["actions"]) \
+            + "\nCommit and push .wren-team/ so teammates get it."
+
+    def team_announce(self, message, to="team", me=""):
+        from wren import team
+        e = team.announce(message, [x.strip() for x in (to or "team").split(",")], me or self.cfg.get("team", {}).get("me"), self._root())
+        return f"Told {', '.join(e['to'])}. Commit and push .wren-team/feed.md."
 
     # ---- JSON-RPC ----
     def handle(self, msg: dict) -> dict | None:

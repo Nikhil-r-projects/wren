@@ -1,4 +1,4 @@
-// Byte in the browser: a JavaScript twin of wren/pet.py (same physics constants, states and sprite
+// Mishti in the browser: a JavaScript twin of wren/pet.py (same physics constants, states and sprite
 // sheet). Used by the website's playground and hero. Smoke-tested by tests/pet_smoke.js.
 (function (root) {
   "use strict";

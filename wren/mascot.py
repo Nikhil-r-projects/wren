@@ -52,15 +52,17 @@ def ensure_engine(project=None) -> Client:
 
 
 def build_chat_panel(tk, root, client, accent, state, anchor):
-    """Chat bubble shared by the vector mascot and Byte the pixel cat.
+    """Chat bubble shared by the vector mascot and Mishti the pixel cat.
     anchor() -> (x, y, width) of the mascot window; state needs keys panel/busy."""
-    def toggle_panel():
+    def toggle_panel(mode=None):
+        """mode: None/'ask' | 'research' | 'prompt' | 'review' | 'decide' | 'team' — Enter runs that action."""
         sw = root.winfo_screenwidth()
         ax, ay, size = anchor()
         if state["panel"] is not None and state["panel"].winfo_exists():
             state["panel"].destroy()
             state["panel"] = None
-            return
+            if mode is None:
+                return
         pw, ph = 380, 420
         px = max(8, min(sw - pw - 8, ax + size - pw))
         py = max(8, ay - ph - 8)
@@ -141,13 +143,36 @@ def build_chat_panel(tk, root, client, accent, state, anchor):
                 {"file": f["file"], "line": f["line"], "label": f"{f['file'].split('/')[-1]}:{f['line']}"} for f in r["builtin"][:4]
             ]))(client.call("POST", "/review", {})))
 
-        entry.bind("<Return>", ask)
+        def decide():
+            q = entry.get().strip()
+            if not q:
+                return show("Paste 2+ ideas separated by ';' (or one problem statement) and press Enter.")
+            entry.delete(0, "end")
+            run_bg(lambda: (client.call("POST", "/decide", {"ideas": q}, timeout=600)["markdown"][:6000], []))
+
+        def team():
+            run_bg(lambda: (client.call("POST", "/team/check", {}, timeout=120)["markdown"][:6000], []))
+
+        actions = {"ask": ask, "research": lambda _e=None: research(), "prompt": lambda _e=None: prompt(),
+                   "decide": lambda _e=None: decide()}
+        entry.bind("<Return>", actions.get(mode or "ask", ask))
         for label, fn in (("Ask", ask), ("Research", research), ("Prompt Pro", prompt), ("Review", review),
                           ("🎤 Voice", lambda: webbrowser.open(f"{client.base}/hud?token={client.token}"))):
             tk.Button(btns, text=label, command=fn, bg=accent if label == "Ask" else "#232323",
                       fg="#1c1c1c" if label == "Ask" else "#ececec", bd=0, padx=8, pady=4).pack(side="left", padx=(0, 5))
-        show("Hi! Ask me about your project, paste a problem statement and press Research, "
-             "or describe a task for Prompt Pro.")
+        hints = {
+            "research": "🔬 Deep research: paste the problem statement / track and press Enter.\n"
+                        "I read 100+ papers and 50+ other sources, then give a decision brief with sources.",
+            "prompt": "✨ Prompt Pro: describe the task you want an AI agent to do, press Enter.",
+            "decide": "🏆 Pick the winner: paste your candidate ideas separated by ';' and press Enter.",
+        }
+        if mode == "review":
+            review()
+        elif mode == "team":
+            team()
+        else:
+            show(hints.get(mode, "Hi, I'm Mishti! Ask me about your project, paste a problem statement and press "
+                                 "Research, or describe a task for Prompt Pro."))
 
     return toggle_panel
 

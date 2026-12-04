@@ -23,8 +23,12 @@ DEFAULTS = {
     "port": 7373,
     "context_budget_tokens": 1800,
     "mascot": {"style": "pixel", "character": "wren", "size": 96, "pixel_scale": 3, "accent": "#F2A541", "corner": "bottom-right"},
+    "research": {"depth": "deep", "paper_target": 100, "other_target": 50, "rubric": "hackathon",
+                 "openalex_key": ""},  # free key from openalex.org (email only) raises the daily budget 10x
+    "team": {"name": "", "me": ""},
     "permissions": {k: False for k in PERMISSIONS},
     "initialized": False,
+    "terms_accepted": "",
 }
 
 MASCOT_SIZE_RANGE = (48, 160)

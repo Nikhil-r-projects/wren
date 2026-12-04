@@ -1,4 +1,4 @@
-"""Byte, the pixel cat: an original sprite set generated from a tiny 2-D rig (no copied art).
+"""Mishti, the pixel cat: an original sprite set generated from a tiny 2-D rig (no copied art).
 
 Each pose places a body, haunch, head, ears, four legs, a tail and a scarf in pixel space; the
 rasteriser fills them without anti-aliasing and draws a dark outline around every layer, which is
@@ -425,7 +425,7 @@ def grid_svg_body(grid, crop=None) -> str:
 
 
 def logo_svg(size: int = 128, crop=(0, 1, 34, 34), animated: bool = True, badge: bool = False) -> str:
-    """Byte sitting. Animated: tail swish + blink (SMIL frame switching, no JavaScript)."""
+    """Mishti sitting. Animated: tail swish + blink (SMIL frame switching, no JavaScript)."""
     x0, y0, x1, y1 = crop
     w, h = x1 - x0, y1 - y0
     frames = [sit(tail_phase=k * 0.9) for k in range(8)] if animated else [sit()]
@@ -447,9 +447,9 @@ def logo_svg(size: int = 128, crop=(0, 1, 34, 34), animated: bool = True, badge:
                           f'repeatCount="indefinite"/></g>')
         body = "".join(groups)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size * h // w}" viewBox="{vb}" '
-            f'shape-rendering="crispEdges" role="img" aria-label="Byte the cat">{bg}{body}</svg>')
+            f'shape-rendering="crispEdges" role="img" aria-label="Mishti the cat">{bg}{body}</svg>')
 
 
 def favicon_svg() -> str:
-    """Just Byte's face, readable at 16 px."""
+    """Just Mishti's face, readable at 16 px."""
     return logo_svg(64, crop=(12, 0, 33, 19), animated=False, badge=True)

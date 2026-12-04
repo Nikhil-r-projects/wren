@@ -59,6 +59,9 @@ def keywords(text: str, n: int = 6) -> list[str]:
 
 
 def _sources_block(ranked: list[dict], n: int = 12) -> str:
+    if ranked and ranked[0].get("id", "").startswith("S"):  # deep run: cite stable ledger ids
+        return "\n".join(f"[{s['id']}] ({s['origin']}, {s.get('year') or 'n.d.'}, credibility {s['credibility']}/100) "
+                         f"{s['title']} — {s.get('summary', '')[:220]}" for s in ranked[:n * 2])
     lines = []
     for i, s in enumerate(ranked[:n], 1):
         lines.append(f"[{i}] ({s['origin']}, {s.get('year') or 'n.d.'}, credibility {s['credibility']}/100) "
@@ -97,6 +100,14 @@ def scout(st: dict, ctx: Ctx) -> dict:
     if not ctx.cfg.get("permissions", {}).get("web_research"):
         ctx.say("scout", "web research is off (wren permissions grant web_research)")
         return {"sources": [], "source_errors": ["web_research permission is off"]}
+    rcfg = ctx.cfg.get("research", {})
+    if rcfg.get("depth", "deep") == "deep":
+        from wren import deep
+        deep.OPENALEX_KEY = rcfg.get("openalex_key", "")
+        g = deep.gather(st["topic"], fetch=ctx.fetch, queries=deep.expand(st["topic"], extra=st.get("queries")),
+                        paper_target=int(rcfg.get("paper_target", 100)), other_target=int(rcfg.get("other_target", 50)),
+                        say=lambda m: ctx.say("scout", m))
+        return {"sources": g["sources"], "source_errors": g["errors"], "deep": g}
     found, errs = [], []
     for q in st["queries"]:
         ctx.say("scout", f"searching: {q}")
@@ -185,6 +196,31 @@ def novelty(st: dict, ctx: Ctx) -> dict:
         lines.append("\n**Pick:** the angle whose user you can actually talk to before the demo.")
         out = "\n".join(lines)
     return {"novelty": out, "specialists": [p["id"] for p in domain + twists]}
+
+
+# ---------------- 4b. Decide (winning idea under uncertainty) ----------------
+def candidate_ideas(novelty_text: str, topic: str) -> list[str]:
+    ideas = []
+    for line in novelty_text.splitlines():
+        m = re.match(r"\s*(?:\d+[.)]|[-*])\s+\**([^*\n]{6,140}?)\**\s*(?:[—:-]\s*(.{0,160}))?$", line)
+        if m and not line.strip().startswith(("- (", "**Pick")):
+            ideas.append((m.group(1) + (" — " + m.group(2) if m.group(2) else "")).strip())
+    return ideas[:4] or [topic]
+
+
+def decide(st: dict, ctx: Ctx) -> dict:
+    g = st.get("deep")
+    if not g:
+        return {}
+    from wren import decide as dec
+    ctx.say("decide", "scoring the angles against judging rubrics, certainties and uncertainties")
+    b = dec.brief(st["topic"], candidate_ideas(st.get("novelty", ""), st["topic"]), g=g, hours=st["hours"],
+                  team=st["team"], mode=ctx.cfg.get("research", {}).get("rubric", "hackathon"),
+                  provider=None if ctx.provider.offline else ctx.provider)
+    md = b["markdown"].split("\n", 2)[2] if b["markdown"].startswith("# ") else b["markdown"]
+    md = re.sub(r"## Coverage\n.*?\n\n", "", md, count=1, flags=re.S)  # coverage is already section 7
+    return {"decision": "## Decision brief — which angle to build\n" + md, "decision_pick": b["ranked"][0]["idea"],
+            "decision_confidence": b["confidence"]}
 
 
 # ---------------- 5. Architect ----------------

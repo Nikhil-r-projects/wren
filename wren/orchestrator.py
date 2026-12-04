@@ -37,6 +37,10 @@ class ResearchState(TypedDict, total=False):
     judge_notes: str
     judge_feedback: str
     loops: int
+    deep: dict
+    decision: str
+    decision_pick: str
+    decision_confidence: str
     engine: str
 
 
@@ -100,7 +104,7 @@ def build_graph(ctx: Ctx, prefer: str = "auto"):
     def wrap(fn):
         return lambda st: fn(st, ctx)
 
-    for name in ("understand", "scout", "skeptic", "novelty", "architect", "pitch", "judge"):
+    for name in ("understand", "scout", "skeptic", "novelty", "decide", "architect", "pitch", "judge"):
         g.add_node(name, wrap(getattr(agents, name)))
 
     def bump(st):
@@ -109,7 +113,7 @@ def build_graph(ctx: Ctx, prefer: str = "auto"):
     g.add_node("retry", bump)
     g.set_entry_point("understand")
     for a, b in [("understand", "scout"), ("scout", "skeptic"), ("skeptic", "novelty"),
-                 ("novelty", "architect"), ("architect", "pitch"), ("pitch", "judge"), ("retry", "novelty")]:
+                 ("novelty", "decide"), ("decide", "architect"), ("architect", "pitch"), ("pitch", "judge"), ("retry", "novelty")]:
         g.add_edge(a, b)
 
     def after_judge(st):

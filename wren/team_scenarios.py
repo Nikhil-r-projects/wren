@@ -1,0 +1,67 @@
+"""Scenarios that crack team projects — at hackathons and in companies — and what Wren does about each.
+`auto` = the S-code `wren team check` raises; `cmd` = the command that handles it."""
+
+SCENARIOS = [
+    # id, where, situation, how Wren catches it, what Wren does / tells
+    ("S01", "both", "Frontend is ready but the endpoint it needs was never built",
+     "auto: contract endpoint with no matching route", "Tells the backend owner which function to add and points at the mock to return meanwhile."),
+    ("S02", "both", "Backend renames /api/reports to /api/report (or /api/v2/…) and pushes",
+     "auto: contract path vs near-identical route", "Flags the rename with file:line; `team feature \"rename A to B\"` updates contract, keeps an alias, tells frontend."),
+    ("S03", "both", "A teammate's AI agent invents an endpoint in the client (fetch('/api/stats'))",
+     "auto: client call not in contract", "Suggests the nearest real path, or turns it into a feature request for the backend owner."),
+    ("S04", "both", "userId vs user_id, createdAt vs created_at — values come back undefined",
+     "auto: contract field used in the other casing", "Points at every wrong key; contract fixes casing for everyone (snake_case on the wire)."),
+    ("S05", "both", "Someone adds STRIPE_KEY / GEMINI_API_KEY in code; others' builds crash",
+     "auto: env read in code, missing from .env.example", "Asks the author to add it to .env.example and announces it to the team."),
+    ("S06", "both", "A real .env with keys gets committed", "auto: tracked .env", "Critical: untrack, gitignore, rotate keys. Pre-push hook blocks it."),
+    ("S07", "both", "One person uses npm, another yarn/pnpm — different versions installed",
+     "auto: two lockfiles in one package", "Pick one manager, delete the other lockfile, pin Node in .nvmrc."),
+    ("S08", "both", "Backend and ML server both on port 8000; demo machine can't run both",
+     "auto: same port in two top-level parts", "Reassigns ports from TEAM.md."),
+    ("S09", "both", "Two people write their own formatDate()/validate_user() in different modules",
+     "auto: same exported name in two owners' modules", "Keep one in the owning module; others import it."),
+    ("S10", "both", "Someone 'quickly fixes' a file in another person's module",
+     "auto: branch diff touches files owned by someone else", "Asks them to announce it to the owner, or move the change."),
+    ("S11", "both", "A branch lives for 10 hours, then a 3am big-bang merge",
+     "auto: branch age > limit or far behind main", "Nudges to merge main now; Mishti looks worried."),
+    ("S12", "both", "The contract is edited by hand and nobody is told",
+     "auto: plan.json/openapi changed with no feed entry", "Requires `team feature` so consumers get a task."),
+    ("S13", "hackathon", "Teammate gets a new feature idea at hour 14 (e.g. comments on reports)",
+     "cmd: wren team feature \"add comments to reports\"", "Additive contract change (/api/reports/{id}/comments), tasks for backend + frontend (+ ML, pitch)."),
+    ("S14", "hackathon", "ML model output changes shape (adds confidence, renames label→class)",
+     "auto S04/S03 + cmd: team feature", "Rule: add fields only, never rename; backend and frontend get the new field as optional."),
+    ("S15", "both", "Date format mismatch: '04/12/2026' vs ISO strings",
+     "contract convention + review", "Contract fixes ISO 8601 UTC; client formats for display only."),
+    ("S16", "both", "Error shape mismatch: one returns {msg}, another {error:{message}}",
+     "contract convention", "One error shape in contract.ts/.py; client reads error.message only."),
+    ("S17", "both", "Pagination mismatch: page/size vs cursor", "contract convention", "Contract fixes ?limit&cursor → {items,next_cursor}."),
+    ("S18", "both", "CORS blocks the frontend on the demo URL", "env convention ALLOWED_ORIGINS", "Backend reads origins from env; devops sets the deployed URL."),
+    ("S19", "hackathon", "A teammate drops out at hour 10", "cmd: wren team init again with fewer members, or edit plan.json",
+     "Reassigns their module and unfinished tasks; the TASKS files regenerate with the same function names."),
+    ("S20", "hackathon", "Feature freeze is ignored and the demo breaks 20 min before judging",
+     "plan freeze time + Mishti alert in the final hour", "After freeze, check --strict treats any new endpoint as high severity."),
+    ("S21", "both", "Everybody prompts their own AI agent and each invents structure",
+     "AGENTS.md / CLAUDE.md team section + MCP team_context", "Every agent reads the same contract and owner map before writing code."),
+    ("S22", "both", "Database migration conflict: two people add migrations with the same number",
+     "manual (review)", "Rule in TEAM.md: only the backend owner creates migrations; others request via team feature."),
+    ("S23", "both", "Shared types drift (frontend types.ts edited by hand)", "contract.ts regenerated on every contract change",
+     "Copy from .wren-team/contract.ts; never hand-edit generated types."),
+    ("S24", "company", "Breaking API change reaches another team's service", "auto S02/S04 in CI + CODEOWNERS",
+     "Additive-only changes; deprecate with an alias; consumers listed per endpoint get tasks."),
+    ("S25", "company", "Nobody knows who owns a folder", "generated CODEOWNERS", "Reviews auto-request the owner on GitHub."),
+    ("S26", "company", "Hotfix on main while feature branches are open", "S11 branch-behind check", "Everyone is told to rebase within 2h."),
+    ("S27", "company", "Two teams pick different JSON casing per published guideline (Zalando snake vs Google camel)",
+     "contract convention json_casing", "One choice recorded in the contract; S04 enforces it."),
+    ("S28", "company", "Secrets in git history", "`wren review` secret rules", "Rotate first, then purge history."),
+    ("S29", "both", "Different Python/Node versions: works on my machine", "S07 + .nvmrc / requires-python check",
+     "Pin runtime versions in the repo; CI uses the same."),
+    ("S30", "hackathon", "Pitch person demos a flow the code doesn't support", "pitch tasks follow the API flow",
+     "Demo script is written from the endpoint list; feature freeze applies to the script too."),
+]
+
+
+def markdown() -> str:
+    out = ["# Team scenarios Wren handles", "",
+           "| ID | Where | What happens | How Wren catches it | What Wren does |", "|---|---|---|---|---|"]
+    out += [f"| {i} | {w} | {s} | {c} | {d} |" for i, w, s, c, d in SCENARIOS]
+    return "\n".join(out) + "\n"

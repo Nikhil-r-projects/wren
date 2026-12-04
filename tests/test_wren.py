@@ -541,7 +541,7 @@ class MCPTests(unittest.TestCase):
 
 
 class ByteTests(unittest.TestCase):
-    """Byte the pixel cat: sprites, brain, CLI hooks."""
+    """Mishti the pixel cat: sprites, brain, CLI hooks."""
 
     def test_sprite_sheet_in_sync(self):
         from wren import pixelcat
@@ -595,7 +595,7 @@ class ByteTests(unittest.TestCase):
         for _ in range(400):
             p.step(0.02, [floor, win], scr)
             reached |= p.ledge is win
-        self.assertTrue(reached, "Byte should leap up after a toy on a window")
+        self.assertTrue(reached, "Mishti should leap up after a toy on a window")
 
     def test_moods_drive_byte(self):
         from wren.pet import Ledge, Pet
@@ -638,7 +638,7 @@ class ByteTests(unittest.TestCase):
                          (os.name == "nt" or sys.platform == "darwin" or os.environ.get("DISPLAY")),
                          "needs Tk and a display")
     def test_real_desktop_pet(self):
-        """Opens Byte for real, drags/throws it, pets it, plays, and checks no Tk callback errored."""
+        """Opens Mishti for real, drags/throws it, pets it, plays, and checks no Tk callback errored."""
         grant_all()
         from wren import desktop_pet
 
@@ -709,6 +709,216 @@ class Packaging(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             main(["--version"])
         self.assertEqual(e.exception.code, 0)
+
+
+# ---------------------------------------------------------------- v0.4: deep research, decide, team, setup
+sys.path.insert(0, str(Path(__file__).parent))
+from fake_web import fake_fetch as web  # noqa: E402
+from wren import decide, deep, team, team_scenarios  # noqa: E402
+from wren import setup as wsetup  # noqa: E402
+
+TOPIC = "pothole detection for two-wheeler riders"
+
+
+class DeepResearch(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.g = deep.gather(TOPIC, fetch=web)
+
+    def test_targets_met_and_reported(self):
+        c = self.g["coverage"]
+        self.assertGreaterEqual(c["papers"], 100)
+        self.assertGreaterEqual(c["other"], 50)
+        self.assertTrue(c["papers_met"] and c["other_met"])
+        self.assertIn("dblp", c["sources_failed"])           # a dead source is reported, not hidden
+        self.assertIn("✅", deep.coverage_md(c))
+
+    def test_merges_same_doi_across_indexes(self):
+        multi = [s for s in self.g["sources"] if len(s.get("found_in", [])) > 1]
+        self.assertTrue(multi, "OpenAlex and Semantic Scholar share DOIs in the fixture")
+        self.assertTrue(any("indexed by" in w for s in multi for w in s["why_trust"]))
+
+    def test_retracted_vetoed_and_never_cited(self):
+        bad = {s["id"] for s in self.g["sources"] if s["tier"] == "retracted"}
+        self.assertTrue(bad)
+        self.assertTrue(all(s["credibility"] == 0 for s in self.g["sources"] if s["id"] in bad))
+        self.assertFalse(bad & {r["source"] for r in self.g["ledger"]})
+
+    def test_ledger_rows_are_traceable_findings(self):
+        ids = {s["id"] for s in self.g["sources"]}
+        self.assertTrue(self.g["ledger"])
+        for r in self.g["ledger"]:
+            self.assertIn(r["source"], ids)
+            self.assertTrue(r["url"])
+        self.assertTrue(any("%" in r["claim"] for r in self.g["ledger"][:10]), "results beat descriptions")
+        self.assertLessEqual(max(sum(r["source"] == x for r in self.g["ledger"]) for x in ids), 2)
+
+    def test_expand_and_offline_coverage(self):
+        qs = deep.expand("Real-time pothole detection for two-wheeler riders in Indian cities")
+        self.assertGreaterEqual(len(qs), 10)
+        self.assertEqual(len(qs), len(set(q.lower() for q in qs)))
+
+        def down(url, **kw):
+            raise OSError("offline")
+        g = deep.gather("anything", fetch=down)
+        self.assertFalse(g["coverage"]["papers_met"])
+        self.assertIn("Target not met", deep.coverage_md(g["coverage"]))
+
+    def test_polite_throttle_only_wraps_real_network(self):
+        self.assertIs(deep.polite(web), web)
+        self.assertIsNot(deep.polite(deep.net.fetch), deep.net.fetch)
+
+
+class Decide(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.b = decide.brief(TOPIC, "smartphone accelerometer pothole map for riders; all-in-one smart city road "
+                                    "platform with drones", fetch=web)
+
+    def test_narrow_buildable_idea_beats_platform(self):
+        self.assertIn("accelerometer", self.b["ranked"][0]["idea"])
+        loser = self.b["ranked"][1]
+        self.assertTrue(any("platform" in f for f in loser["flags"]))
+        self.assertTrue(any("Hardware" in f for f in loser["flags"]))
+
+    def test_brief_sections(self):
+        md = self.b["markdown"]
+        for h in ("Scorecard", "What is certain", "still uncertain", "Assumption map", "Premortem", "How winners present"):
+            self.assertIn(h, md)
+        self.assertIn(self.b["confidence"], ("high", "medium", "low"))
+
+    def test_fabricated_citations_removed(self):
+        text, bad = decide.verify_citations("Use X [S1] because [S999].", {"S1"})
+        self.assertEqual(bad, ["S999"])
+        self.assertNotIn("[S999]", text)
+        self.assertIn("[S1]", text)
+
+    def test_rubrics(self):
+        for mode in decide.RUBRICS:
+            b = decide.brief(TOPIC, "idea one; idea two", g=deep.gather(TOPIC, fetch=web), mode=mode)
+            self.assertEqual(set(b["ranked"][0]["scores"]), set(decide.RUBRICS[mode]))
+
+    def test_split_ideas(self):
+        self.assertEqual(decide.split_ideas("a idea; b idea\n- c idea"), ["a idea", "b idea", "c idea"])
+
+
+class TeamMode(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.d)
+        subprocess.run(["git", "config", "user.email", "t@t"], cwd=self.d)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=self.d)
+        self.plan, self.files = team.init("Citizens report potholes on a city map", "Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch",
+                                          path=self.d)
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def write(self, rel, text):
+        p = self.d / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+
+    def test_init_writes_contract_owners_and_procedures(self):
+        for rel in ("TEAM.md", ".github/CODEOWNERS", ".env.example", "AGENTS.md", ".wren-team/contract.ts",
+                    ".wren-team/contract.py", ".wren-team/openapi.yaml", ".wren-team/tasks/asha.md", ".wren-team/mocks/list_reports.json"):
+            self.assertTrue((self.d / rel).exists(), rel)
+        self.assertEqual(self.plan["entity"]["name"], "Report")
+        ids = {e["id"] for e in self.plan["endpoints"]}
+        self.assertTrue({"list_reports", "create_report", "get_report", "predict"} <= ids)
+        asha = (self.d / ".wren-team/tasks/asha.md").read_text(encoding="utf-8")
+        self.assertIn("listReports()", asha)
+        self.assertIn("frontend/src/", asha)
+        self.assertIn("snake_case", (self.d / ".wren-team/contract.ts").read_text(encoding="utf-8"))
+        self.assertTrue((self.d / ".git/hooks/pre-push").exists() or team.install_hook(self.d))
+
+    def test_clean_repo_passes(self):
+        self.write("backend/app/main.py", "\n".join(
+            f'@app.{e["method"].lower()}("{e["path"]}")\ndef {e["id"]}(): pass' for e in self.plan["endpoints"]))
+        r = team.check(self.d)
+        self.assertTrue(r["ok"], r["markdown"])
+
+    def test_check_catches_real_integration_breaks(self):
+        self.write("backend/app/main.py", 'import os\nK = os.getenv("GEMINI_API_KEY")\n'
+                   '@app.get("/api/health")\ndef health(): pass\n@app.get("/api/reports")\ndef list_reports(): pass\n'
+                   '@app.get("/api/report/{rid}")\ndef get_report(rid): pass\n')
+        self.write("frontend/src/api/client.ts", "const B = import.meta.env.VITE_API_BASE_URL;\n"
+                   "export const s = () => fetch(`${B}/api/stats`);\nexport const t = (r) => r.createdAt;\n")
+        self.write("backend/.env", "X=1")
+        subprocess.run(["git", "add", "-A"], cwd=self.d)
+        r = team.check(self.d)
+        got = {f["scenario"] for f in r["findings"]}
+        self.assertTrue({"S01", "S02", "S03", "S04", "S05", "S06"} <= got, got)
+        self.assertNotIn("VITE_API_BASE_URL", " ".join(f["title"] for f in r["findings"] if f["scenario"] == "S05"))
+        self.assertFalse(r["ok"])
+        s02 = next(f for f in r["findings"] if f["scenario"] == "S02")
+        self.assertEqual((s02["file"], s02["line"]), ("backend/app/main.py", 7))
+        self.assertIn("Ravi", s02["tell"])
+
+    def test_feature_propagates_to_owners(self):
+        r = team.feature("add comments on reports", sender="Asha", path=self.d)
+        plan = team.load(self.d)
+        self.assertEqual(plan["version"], 2)
+        self.assertTrue(any(e["path"] == "/api/reports/{id}/comments" for e in plan["endpoints"]))
+        self.assertIn("Ravi", {w for w, _ in r["actions"]})
+        self.assertTrue(any(t["id"].startswith("feat-") for t in plan["tasks"]["Ravi"]))
+        self.assertIn("comments", (self.d / ".wren-team/contract.ts").read_text(encoding="utf-8") +
+                      (self.d / "TEAM.md").read_text(encoding="utf-8"))
+        inbox = team.sync("Ravi", self.d, pull=False)
+        self.assertIn("comments", inbox["new"])
+        self.assertEqual(team.sync("Ravi", self.d, pull=False)["new"], "")  # read once
+        r2 = team.feature("rename /api/reports/{id} to /api/report/{id}", sender="Ravi", path=self.d)
+        self.assertIn("renamed", r2["change"][0])
+
+    def test_context_for_agents_and_done(self):
+        ctx = team.context("Asha", self.d)
+        self.assertIn("You may edit only: frontend/src/", ctx)
+        self.assertIn("list_reports()", ctx)
+        self.assertTrue(team.done("Asha", "fe-1", self.d))
+        self.assertTrue(next(t for t in team.load(self.d)["tasks"]["Asha"] if t["id"] == "fe-1")["done"])
+
+    def test_announce_by_role(self):
+        e = team.announce("changed the error shape", ["backend"], "Asha", self.d)
+        self.assertEqual(e["to"], ["Ravi"])
+
+    def test_scenarios(self):
+        self.assertGreaterEqual(len(team_scenarios.SCENARIOS), 30)
+        self.assertIn("S13", team_scenarios.markdown())
+
+    def test_norm_path(self):
+        self.assertEqual(team.norm_path("${BASE}/api/reports/${id}"), "/api/reports/{id}")
+        self.assertEqual(team.norm_path("/api/users/:uid/"), "/api/users/{id}")
+        self.assertEqual(team.norm_path("http://localhost:8000/api/x/<int:i>"), "/api/x/{id}")
+
+
+class Setup(unittest.TestCase):
+    def test_decline_changes_nothing(self):
+        before = json.dumps(config.load(), sort_keys=True)
+        r = wsetup.run(ask=lambda _: "n", out=lambda *_: None)
+        self.assertFalse(r["agreed"])
+        self.assertEqual(before, json.dumps(config.load(), sort_keys=True))
+
+    def test_agree_grants_and_runs_every_step(self):
+        orig = wsetup._which
+        wsetup._which = lambda *a: None  # no claude/code/cursor on this machine
+        try:
+            r = wsetup.run(yes=True, autostart=False, launch=False, out=lambda *_: None)
+        finally:
+            wsetup._which = orig
+        cfg = config.load()
+        self.assertTrue(all(cfg["permissions"].values()))
+        self.assertTrue(cfg["terms_accepted"].startswith(wsetup.TERMS_VERSION))
+        self.assertIn("Second brain", [s["step"] for s in r["steps"]])
+        self.assertFalse(any(s["status"] == "fail" and s["step"] in ("Claude Code MCP", "VS Code extension") for s in r["steps"]))
+
+
+class MCPv4(unittest.TestCase):
+    def test_new_tools_listed(self):
+        from wren import mcp
+        names = {t["name"] for t in mcp.TOOLS}
+        self.assertTrue({"wren_deep_research", "wren_decide", "team_context", "team_check", "team_feature", "team_announce"} <= names)
+        for t in mcp.TOOLS:
+            self.assertTrue(hasattr(mcp.Server, t["name"]), t["name"])
 
 
 if __name__ == "__main__":

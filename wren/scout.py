@@ -75,4 +75,4 @@ def rank(hackathons: list[dict], skills: list[str], n: int = 8) -> list[dict]:
 WEEKLY_HELP = """Run it every Monday automatically:
   Windows:  schtasks /Create /SC WEEKLY /D MON /TN "Wren scout" /TR "wren scout --save" /ST 18:30
   macOS/Linux (crontab -e):  30 18 * * 1  wren scout --save
-Results are saved to ~/.wren/brain/hackathons.md, so Byte and `wren ask` know about them."""
+Results are saved to ~/.wren/brain/hackathons.md, so Mishti and `wren ask` know about them."""

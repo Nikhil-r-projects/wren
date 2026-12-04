@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Play with Byte — Wren's desktop cat</title>
-<meta name="description" content="Meet Byte, Wren's pixel-art desktop cat. Pick it up, throw it, pet it, play with a laser pointer, yarn ball or toy mouse, and watch it hop onto your windows.">
+<title>Play with Mishti — Wren's desktop cat</title>
+<meta name="description" content="Meet Mishti, Wren's pixel-art desktop cat. Pick it up, throw it, pet it, play with a laser pointer, yarn ball or toy mouse, and watch it hop onto your windows.">
 __HEAD__
 <style>
 .playwrap{max-width:1180px;margin:0 auto;padding:18px 20px 40px}
@@ -23,30 +23,27 @@ __HEAD__
 .hud{position:absolute;right:12px;top:10px;background:rgba(0,0,0,.45);color:#fff;border-radius:99px;padding:4px 10px;font-size:13px}
 .say{position:absolute;background:#fff;color:#1c1c1c;border-radius:12px;padding:8px 11px;font-size:13px;max-width:220px;box-shadow:0 8px 20px rgba(0,0,0,.3);display:none;pointer-events:none}
 .tips{color:var(--mute);font-size:.95rem}
+.catmenu{position:absolute;z-index:5;min-width:236px;background:#1b1b1f;color:#f2f2f2;border:1px solid #34343c;border-radius:14px;padding:6px;box-shadow:0 18px 40px rgba(0,0,0,.45);display:none;font-size:14px}
+.catmenu.open{display:block;animation:pop .14s ease-out}@keyframes pop{from{transform:scale(.92);opacity:0}to{transform:none;opacity:1}}
+.catmenu h4{margin:4px 8px 6px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--acc)}
+.catmenu button{display:flex;width:100%;gap:9px;align-items:center;background:none;border:0;color:inherit;font:inherit;text-align:left;padding:8px 10px;border-radius:9px;cursor:pointer}
+.catmenu button:hover,.catmenu button:focus-visible{background:var(--acc);color:#1c1c1c;outline:none}
+.catmenu hr{border:0;border-top:1px solid #34343c;margin:5px 4px}
+.catmenu .play{font-weight:700}
+.catpanel{position:absolute;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,92%);background:#16161a;color:#eee;border:1px solid #34343c;border-radius:16px;padding:16px 18px;box-shadow:0 24px 60px rgba(0,0,0,.55);display:none}
+.catpanel.open{display:block}.catpanel h3{margin:0 0 6px;color:var(--acc)}.catpanel pre{margin:10px 0 0;font-size:12.5px}
+.catpanel .x{position:absolute;right:10px;top:8px;background:none;border:0;color:#aaa;font-size:18px;cursor:pointer}
+@media (prefers-reduced-motion:reduce){.catmenu.open{animation:none}}
 </style>
 </head>
 <body>
 __HEADER__
 <main id="main">
 <section class="playwrap" id="play">
-  <div class="kicker">Meet Byte</div>
-  <h1 style="margin:.1em 0 .2em">Play with Byte.</h1>
+  <div class="kicker">Meet Mishti</div>
+  <h1 style="margin:.1em 0 .2em">Play with Mishti.</h1>
   <p class="lede" style="margin-top:0">This is Wren's desktop cat. On your computer it lives on top of every window and perches on the one you're using. Try it here.</p>
-  <div class="tools" role="toolbar" aria-label="Play with Byte">
-    <button type="button" data-play="laser" aria-pressed="false">🔴 Laser</button>
-    <button type="button" data-play="yarn" aria-pressed="false">🧶 Yarn ball</button>
-    <button type="button" data-play="mouse" aria-pressed="false">🐭 Toy mouse</button>
-    <button type="button" id="treat">🐟 Treat</button>
-    <button type="button" id="nap">💤 Nap</button>
-    <span class="sep" aria-hidden="true"></span>
-    <button type="button" data-mood="working">Wren is thinking</button>
-    <button type="button" data-mood="happy">Tests passed</button>
-    <button type="button" data-mood="sad">Tests failed</button>
-    <button type="button" data-mood="alert">Final hour</button>
-    <span class="sep" aria-hidden="true"></span>
-    <label for="size" style="margin:0;font-weight:600">Size</label><input id="size" type="range" min="2" max="5" value="3" style="width:110px">
-  </div>
-  <div class="desk" id="desk" aria-label="A pretend desktop with Byte the cat">
+  <div class="desk" id="desk" aria-label="A pretend desktop with Mishti the cat">
     <div class="mockwin" id="mockwin"><div class="bar" id="mockbar"><span style="background:#ff5f57"></span><span style="background:#febc2e"></span><span style="background:#28c840"></span>&nbsp; research.md — drag me</div>
 <pre>## How it breaks in the real world
 - rules-ignored — most drivers ignore signals
@@ -60,10 +57,35 @@ Build the tool for the authority side…</pre></div>
     <div class="taskbar" aria-hidden="true"><i></i><i style="background:#2f6fd6"></i><i></i><i></i></div>
     <div class="hud" id="hud">♥ 0</div>
     <div class="say" id="say"></div>
+    <div class="catmenu" id="catmenu" role="menu" aria-label="Mishti's menu">
+      <div id="mainmenu">
+        <h4>Mishti 🐾</h4>
+        <button role="menuitem" data-act="chat">💬 Open chatbot</button>
+        <button role="menuitem" data-act="research">🔬 Deep research (100+ papers)</button>
+        <button role="menuitem" data-act="decide">🏆 Pick the winning idea</button>
+        <button role="menuitem" data-act="prompt">✨ Prompt Pro</button>
+        <button role="menuitem" data-act="review">🛡 Review my code</button>
+        <button role="menuitem" data-act="team">👥 Team check (conflicts &amp; contracts)</button>
+        <button role="menuitem" data-act="moods">🎭 Show Mishti's moods</button>
+        <button role="menuitem" data-act="size">↔ Bigger / smaller</button>
+        <hr><button role="menuitem" class="play" data-act="play">🐾 Let's play ›</button>
+      </div>
+      <div id="playmenu" hidden>
+        <h4>Let's play</h4>
+        <button role="menuitem" data-toy="laser">🔴 Laser pointer</button>
+        <button role="menuitem" data-toy="yarn">🧶 Yarn ball</button>
+        <button role="menuitem" data-toy="mouse">🐭 Toy mouse</button>
+        <button role="menuitem" data-act="treat">🐟 Feed a treat</button>
+        <button role="menuitem" data-act="nap">😴 Nap time</button>
+        <button role="menuitem" data-toy="">⏹ Stop playing</button>
+        <hr><button role="menuitem" data-act="back">‹ Back</button>
+      </div>
+    </div>
+    <div class="catpanel" id="catpanel" role="dialog" aria-modal="false" aria-labelledby="cpTitle"><button class="x" id="cpX" aria-label="Close">×</button><h3 id="cpTitle"></h3><div id="cpBody"></div></div>
   </div>
-  <p class="tips"><b>Drag</b> Byte by the scruff and throw it · <b>wiggle</b> your mouse over it to pet · <b>click</b> to say hi · <b>double-click</b> to chat (on your desktop that opens Wren) · drag the window and Byte will hop on.</p>
-<pre><code>wren mascot        # Byte on your real desktop (Windows · macOS · Linux)
-wren test -- npm test   # Byte celebrates passing tests and sulks at failures</code></pre>
+  <p class="tips"><b>Drag</b> Mishti by the scruff and throw it · <b>wiggle</b> your mouse over it to pet · <b>click Mishti</b> to open the menu (chat, research, team check… and <b>Let's play</b> at the bottom) · drag the window and Mishti will hop on.</p>
+<pre><code>wren mascot        # Mishti on your real desktop (Windows · macOS · Linux)
+wren test -- npm test   # Mishti celebrates passing tests and sulks at failures</code></pre>
 </section>
 </main>
 __FOOTER__
@@ -72,7 +94,7 @@ __FOOTER__
 const desk=document.getElementById("desk"),cv=document.getElementById("cv"),ctx=cv.getContext("2d"),say=document.getElementById("say"),hud=document.getElementById("hud");
 const mw=document.getElementById("mockwin"),bar=document.getElementById("mockbar");
 const img=new Image();img.src="assets/cat/sheet.png";
-const pet=new WrenPet.Pet(window.WREN_CAT,{x:200,y:40,scale:3});window.__byte=pet;window.__ledges=()=>ledges();
+const pet=new WrenPet.Pet(window.WREN_CAT,{x:200,y:40,scale:3});window.__mishti=pet;window.__ledges=()=>ledges();
 let W=0,H=0,pointer=null,mood="idle",moodUntil=0,last=performance.now(),press=null,dragging=false,toyDrag=null,clickTimer=null;
 function size(){const r=desk.getBoundingClientRect(),d=window.devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0)}
 addEventListener("resize",size);size();
@@ -90,23 +112,52 @@ desk.addEventListener("pointermove",e=>{if(wd)return;const [x,y]=local(e);pointe
 desk.addEventListener("pointerup",e=>{
   if(toyDrag&&pet.toy){const h=toyDrag,dt=Math.max(1e-3,h[h.length-1][2]-h[0][2]);if(h.length>1){pet.toy.vx=Math.max(-1800,Math.min(1800,(h[h.length-1][0]-h[0][0])/dt));pet.toy.vy=Math.max(-1800,Math.min(1800,(h[h.length-1][1]-h[0][1])/dt))}pet.toy.held=false;toyDrag=null;return}
   if(dragging){pet.release();speak("Mrrp! Put me down gently 😾")}
-  else if(press){clearTimeout(clickTimer);clickTimer=setTimeout(()=>{pet.poke();speak(["Meow!","Mrrp?","*purrs*","Did you test that?"][Math.floor(Math.random()*4)])},240)}
+  else if(press){const p=press;clearTimeout(clickTimer);clickTimer=setTimeout(()=>{pet.poke();openMenu(p[0],p[1])},200)}
   press=null;dragging=false});
-desk.addEventListener("dblclick",()=>{clearTimeout(clickTimer);speak("On your desktop this opens Wren chat: ask, research, Prompt Pro, review, voice.")});
+desk.addEventListener("dblclick",e=>{if(e.target.closest("#catmenu,#catpanel"))return;clearTimeout(clickTimer);act("chat")});
 desk.addEventListener("pointerleave",()=>{pointer=null});
 // draggable mock window
 let wd=null;bar.addEventListener("pointerdown",e=>{const r=mw.getBoundingClientRect(),d=desk.getBoundingClientRect();wd=[e.clientX-r.left,e.clientY-r.top,d];bar.setPointerCapture(e.pointerId);bar.style.cursor="grabbing"});
 bar.addEventListener("pointermove",e=>{if(!wd)return;const [ox,oy,d]=wd;mw.style.left=Math.max(0,Math.min(d.width-mw.offsetWidth,e.clientX-d.left-ox))+"px";mw.style.top=Math.max(40,Math.min(d.height-120,e.clientY-d.top-oy))+"px"});
 bar.addEventListener("pointerup",()=>{wd=null;bar.style.cursor="grab"});
-// toolbar
-document.querySelectorAll("[data-play]").forEach(b=>b.onclick=()=>{const m=pet.play===b.dataset.play?null:b.dataset.play;pet.setPlay(m);
-  document.querySelectorAll("[data-play]").forEach(x=>x.setAttribute("aria-pressed",x.dataset.play===m));
-  if(m==="laser")speak("Move your mouse — I'll chase the dot!");if(m==="yarn"||m==="mouse")speak("Throw it! Drag the toy and let go.")});
-document.getElementById("treat").onclick=()=>{pet.set("happy",2);pet.fx.push(["heart",pet.x,pet.y-34*pet.scale,1.4]);speak("Yum! 🐟")};
-document.getElementById("nap").onclick=()=>{pet.set("sleep",12);speak("zz…")};
-document.querySelectorAll("[data-mood]").forEach(b=>b.onclick=()=>{mood=b.dataset.mood;moodUntil=performance.now()+(mood==="working"?5000:3500);
-  speak({working:"Wren is researching… I'm on it 💻",happy:"All tests passed! 🎉",sad:"3 tests failed… 😿",alert:"Less than an hour left! ⏰"}[mood])});
-document.getElementById("size").oninput=e=>pet.scale=+e.target.value;
+// Mishti's menu: click the cat → small box; "Let's play" is last
+const menu=document.getElementById("catmenu"),mainM=document.getElementById("mainmenu"),playM=document.getElementById("playmenu"),panel=document.getElementById("catpanel");
+function openMenu(x,y){mainM.hidden=false;playM.hidden=true;menu.classList.add("open");
+  const w=menu.offsetWidth,h=menu.offsetHeight;menu.style.left=Math.max(8,Math.min(W-w-8,x+14))+"px";menu.style.top=Math.max(8,Math.min(H-h-40,y-h/2))+"px";
+  menu.querySelector("button").focus()}
+function closeMenu(){menu.classList.remove("open")}
+const INFO={
+ chat:["💬 Chat with your project","Ask anything about your code. Mishti answers from your second brain and shows you the exact file and line.","wren ask \"where do we validate the OTP?\""],
+ research:["🔬 Deep research","Reads 100+ papers (OpenAlex, Semantic Scholar, arXiv, Crossref, Europe PMC) and 50+ other sources (GitHub, Hacker News, Stack Exchange, Wikipedia, Devpost). Every claim carries its source and a credibility score.","wren research \"road safety for two-wheelers\" --deep"],
+ decide:["🏆 Pick the winning idea","Scores each idea against the real judging criteria, lists what is certain and what is still a guess, and tells you the cheapest test to run first.","wren decide \"idea A; idea B; idea C\""],
+ prompt:["✨ Prompt Pro","Turns a rough task into a precise prompt for Claude Code / Cursor, with file references from your project.","wren prompt \"add login with OTP\""],
+ review:["🛡 Review my code","Built-in checks for secrets, injection and risky patterns, plus CodeRabbit if you have it.","wren review"],
+ team:["👥 Team check","Finds what breaks when 4–5 people push: API field mismatches (userId vs user_id), renamed endpoints, missing env vars, two people editing the same module. Tells the right teammate what to change.","wren team check"]};
+function showPanel(k){const [t,b,c]=INFO[k];document.getElementById("cpTitle").textContent=t;const body=document.getElementById("cpBody");body.textContent="";
+  const p=document.createElement("p");p.textContent=b+" On this page it's a preview; on your computer it runs for real:";body.appendChild(p);
+  const pre=document.createElement("pre"),code=document.createElement("code");code.textContent=c;pre.appendChild(code);body.appendChild(pre);panel.classList.add("open")}
+document.getElementById("cpX").onclick=()=>panel.classList.remove("open");
+let moodIx=0;
+function act(a){
+  if(a==="play"){mainM.hidden=true;playM.hidden=false;playM.querySelector("button").focus();return}
+  if(a==="back"){playM.hidden=true;mainM.hidden=false;mainM.querySelector("button").focus();return}
+  closeMenu();
+  if(INFO[a])return showPanel(a);
+  if(a==="treat"){pet.set("happy",2);pet.fx.push(["heart",pet.x,pet.y-34*pet.scale,1.4]);speak("Yum! 🐟")}
+  if(a==="nap"){pet.set("sleep",12);speak("zz…")}
+  if(a==="size"){pet.scale=pet.scale>=5?2:pet.scale+1;speak("Size "+pet.scale+"×")}
+  if(a==="moods"){const ms=["working","happy","sad","alert"];mood=ms[moodIx++%4];moodUntil=performance.now()+(mood==="working"?5000:3500);
+    speak({working:"Wren is researching… I'm on it 💻",happy:"All tests passed! 🎉",sad:"3 tests failed… 😿",alert:"Less than an hour left! ⏰"}[mood])}}
+menu.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;e.stopPropagation();
+  if(b.dataset.toy!==undefined){const m=b.dataset.toy||null;pet.setPlay(m);closeMenu();
+    if(m==="laser")speak("Move your mouse — I'll chase the dot!");else if(m)speak("Throw it! Drag the toy and let go.");return}
+  act(b.dataset.act)});
+menu.addEventListener("pointerdown",e=>e.stopPropagation());panel.addEventListener("pointerdown",e=>e.stopPropagation());
+document.addEventListener("pointerdown",e=>{if(!e.target.closest("#catmenu"))closeMenu()});
+addEventListener("keydown",e=>{if(e.key==="Escape"){closeMenu();panel.classList.remove("open")}
+  if(menu.classList.contains("open")&&(e.key==="ArrowDown"||e.key==="ArrowUp")){const bs=[...menu.querySelectorAll("div:not([hidden])>button")],i=bs.indexOf(document.activeElement);
+    bs[(i+(e.key==="ArrowDown"?1:-1)+bs.length)%bs.length].focus();e.preventDefault()}});
+window.__mishtiMenu={open:openMenu,act};
 function frame(now){const dt=(now-last)/1000;last=now;if(now>moodUntil)mood="idle";
   pet.step(dt,ledges(),[0,0,W,H],pointer,mood);
   ctx.clearRect(0,0,W,H);if(img.complete)WrenPet.draw(ctx,pet,img,{pointer});

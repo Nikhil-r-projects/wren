@@ -25,14 +25,23 @@ def render(st: dict) -> str:
             "## 4. Build plan", st.get("plan", ""),
             "## 5. Pitch", st.get("pitch", ""),
             "## 6. Judge notes", st.get("judge_notes", "")]
-    out.append("## 7. Sources and why they hold up")
+    g = st.get("deep")
+    if g:
+        from wren import deep as _deep
+        out += ["## 7. Research coverage", _deep.coverage_md(g["coverage"]),
+                "## 8. Evidence ledger (every claim traceable to a source)", _deep.ledger_md(g["ledger"], 30)]
+        if st.get("decision"):
+            out += [st["decision"]]
+        out += ["## 9. Sources and why they hold up (ranked by relevance × credibility)", _deep.bibliography_md(g["sources"], 200)]
+        srcs = []
+    out.append("## 7. Sources and why they hold up" if not g else "")
     if srcs:
         out.append("| # | Source | Type | Credibility | Why trust it | Caveats |\n|---|---|---|---|---|---|")
         for i, s in enumerate(srcs[:25], 1):
             title = (s.get("title") or "").replace("|", "/")
             out.append(f"| {i} | [{title}]({s.get('url')}) {s.get('year') or ''} | {s['origin']} | "
                        f"{s['credibility']} ({s['tier']}) | {', '.join(s['why_trust']) or '—'} | {', '.join(s['caveats']) or '—'} |")
-    else:
+    elif not g:
         out.append("_No live sources (offline or web research off). Run again with internet + `wren permissions grant web_research`._")
     if st.get("source_errors"):
         out.append("\n<details><summary>Sources that failed</summary>\n\n" +

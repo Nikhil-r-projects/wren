@@ -52,6 +52,8 @@ def build() -> Path:
         z.writestr("extension.vsixmanifest", manifest(pkg))
         for f in FILES:
             z.write(EXT / f, f"extension/{f}")
+    import shutil
+    shutil.copyfile(out, EXT.parent / "wren" / "data" / "wren.vsix")  # bundled so `pip install` + `wren setup` can install it
     return out
 
 

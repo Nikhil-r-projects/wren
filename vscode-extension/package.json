@@ -2,7 +2,7 @@
   "name": "wren-copilot",
   "displayName": "Wren — Hackathon Co-pilot",
   "description": "Research a problem statement, stress-test it against the real world, plan, pitch and build — with a second brain that knows your project and 'Show me' pointers into your code.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "nikhil-r-projects",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -28,7 +28,11 @@
       { "command": "wren.remember", "title": "Wren: Remember this (save selection to second brain)" },
       { "command": "wren.startEngine", "title": "Wren: Start engine" },
       { "command": "wren.mascot", "title": "Wren: Show floating mascot" },
-      { "command": "wren.openHud", "title": "Wren: Open voice panel in browser" }
+      { "command": "wren.openHud", "title": "Wren: Open voice panel in browser" },
+      { "command": "wren.decide", "title": "Wren: Pick the winning idea (rubric + certainties vs uncertainties)" },
+      { "command": "wren.teamCheck", "title": "Wren: Team check (contract drift, conflicts, env)" },
+      { "command": "wren.teamFeature", "title": "Wren: Request a feature from a teammate's module" },
+      { "command": "wren.setup", "title": "Wren: One-command setup" }
     ],
     "menus": {
       "editor/context": [

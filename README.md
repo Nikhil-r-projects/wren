@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/byte-animated.svg" width="150" alt="Byte, Wren's pixel-art cat, swishing its tail and blinking"></p>
+<p align="center"><img src="docs/assets/mishti-animated.svg" width="150" alt="Mishti, Wren's pixel-art cat, swishing its tail and blinking"></p>
 
 <h1 align="center">Wren</h1>
 <p align="center"><b>The hackathon co-pilot that argues with your idea before the judges do.</b><br>
@@ -17,16 +17,22 @@ Most teams lose hackathons for one of two reasons. Either they build something t
 
 Read [docs/WHY-TOOLS-DIE.md](docs/WHY-TOOLS-DIE.md) for the research behind the design.
 
-## Install
-Requires Python 3.10+. No other dependencies.
+## Install — one command
+It shows the terms once. Say **yes** and it sets everything up: AI brain detection, permissions, Claude Code and Cursor MCP,
+the VS Code extension, your project's second brain, the team pre-push check, and Mishti at login. Nothing paid.
 
-```bash
-git clone https://github.com/Nikhil-r-projects/wren
-cd wren
-pip install -e .            # optional extras: pip install -e ".[langgraph]"
-wren init                   # choose a brain + grant permissions (asked once)
-wren doctor                 # shows exactly what works and what doesn't
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/Nikhil-r-projects/wren/main/scripts/install.ps1 | iex
 ```
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/Nikhil-r-projects/wren/main/scripts/install.sh | sh
+# or, from a clone
+pip install -e . && wren setup
+```
+`wren uninstall` undoes it (autostart, MCP registrations, permissions). Your project files are never touched.
+_(While the repo is private, the one-liners need you to be signed in to GitHub; use the clone route.)_
 
 **VS Code:** `wren install-vscode`, or Extensions → ⋯ → *Install from VSIX* → `vscode-extension/wren.vsix`.
 Rebuild the VSIX any time with `python tools/build_vsix.py` (no npm needed).
@@ -41,6 +47,45 @@ Rebuild the VSIX any time with `python tools/build_vsix.py` (no npm needed).
 | **Offline** | `provider offline` | rule-based. Research, reality check, plan and "where is" still work |
 
 Keys are read from environment variables and never written to disk.
+
+## Mishti's menu
+Click the cat. A small box opens: **Open chatbot · Deep research · Pick the winning idea · Prompt Pro · Review my code ·
+Team check · Open dashboard · More** — and last, **Let's play** (laser, yarn ball, toy mouse, treat, nap). Drag to throw her,
+wiggle the mouse over her to pet. Same menu on the website's play page.
+
+## Deep research that holds up
+`wren research "<problem statement>"` now reads **100+ papers and 50+ other sources** before answering:
+OpenAlex, Crossref, arXiv, Europe PMC, Semantic Scholar and DBLP for papers; GitHub, Hacker News, Stack Exchange,
+Wikipedia, GDELT news and Devpost for practice. Duplicates across indexes are merged, **retracted papers are vetoed**,
+each source gets a credibility score with reasons, and claims are pulled into an **evidence ledger** with `[S#]` ids.
+The report says honestly whether the targets were met and which sources failed. Polite per-host rate limits follow each
+API's 2026 rules (OpenAlex daily budget, Crossref polite pool, arXiv 1 req/3 s). A free OpenAlex key (email only) raises
+the budget: `wren config set research.openalex_key <key>`.
+
+## Pick the winning idea
+`wren decide "<topic>" "idea A; idea B; idea C" [--rubric hackathon|corporate|sih]` scores each idea against the rubric
+that event type actually uses, lists **what is certain** (claims two credible sources agree on) and **what is still
+uncertain**, maps assumptions by risk with a ≤2-hour test for each, runs a premortem, and names who already does it.
+If an AI brain writes the summary, every `[S#]` it cites is checked against the ledger and invented ones are removed.
+The research behind this: [docs/RESEARCH-WINNING.md](docs/RESEARCH-WINNING.md).
+
+## Team mode (4–5 people, one repo that still runs)
+```bash
+wren team init "Citizens report potholes on a city map" --members "Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch"
+```
+Writes `TEAM.md`, `.github/CODEOWNERS`, `.env.example`, one API contract (`.wren-team/contract.ts`, `contract.py`,
+`openapi.yaml`, mocks) with fixed conventions (snake_case JSON, ISO dates, one error shape, cursor pagination), and a
+**step-by-step procedure per person** with exact file and function names (`listReports()` ↔ `list_reports()`).
+It also adds a team section to `AGENTS.md`/`CLAUDE.md` and MCP tools (`team_context`, `team_feature`, `team_check`)
+so **every teammate's AI agent works from the same contract**.
+
+| Command | What it does |
+|---|---|
+| `wren team check` | Finds what breaks at merge: renamed endpoints, client calls not in the contract, `userId` vs `user_id`, env vars missing from `.env.example`, committed `.env`, two lockfiles, port clashes, duplicate functions across modules, edits in someone else's module, stale branches. Says **who** must fix **what**, with file:line. Runs as a pre-push hook. |
+| `wren team feature "add comments on reports"` | Turns one person's idea into an additive contract change and concrete tasks for the backend/frontend/ML/pitch owners, delivered via the team feed in git. |
+| `wren team sync --me Ravi` | Pull, then show what's new for you and your next tasks. |
+| `wren team announce "…" --to backend` | Tell a role or person about a change. |
+| `wren team scenarios` | The 30 scenarios Wren handles (hackathon and company). |
 
 ## Use it
 ```bash
@@ -65,9 +110,9 @@ Your agent gets 9 tools: `wren_context` (token-light project chunks with file:li
 `wren_reality`, `wren_specialists`, `wren_prompt`, `wren_review`, `wren_hack_status` and `wren_remember`. Inside an
 agent, the agent is the brain, so these tools never call another model: no recursion and no extra cost.
 
-### Byte, your desktop cat
+### Mishti, your desktop cat
 ```bash
-wren mascot              # Byte appears on your taskbar (wren mascot --vector for the older vector mascot)
+wren mascot              # Mishti appears on your taskbar (wren mascot --vector for the older vector mascot)
 ```
 An original pixel-art cat (generated by `wren/pixelcat.py` from a small rig, MIT like everything else):
 
@@ -75,7 +120,7 @@ An original pixel-art cat (generated by `wren/pixelcat.py` from a small rig, MIT
 - **hops onto the top of the window you're using** (Windows) and falls off when you move or close it
 - **drag it by the scruff and throw it**; it dangles, flies and lands
 - **pet it** by wiggling the mouse over it, and hearts float up
-- right-click → **Play**: laser pointer, yarn ball or toy mouse (drag and throw the toys). Byte chases them, leaps up onto windows after them and jumps down again. Also Treat, Nap, Size (2–6×), Hide
+- right-click → **Play**: laser pointer, yarn ball or toy mouse (drag and throw the toys). Mishti chases them, leaps up onto windows after them and jumps down again. Also Treat, Nap, Size (2–6×), Hide
 - **double-click** opens Wren chat (ask, research, Prompt Pro, review, voice)
 - **reacts to Wren**: types on a laptop while Wren researches, cheers finished research, nudges you every minute in the final hour, and naps when you step away
 
@@ -83,9 +128,9 @@ Try it in the browser first: `site/play.html` (the same brain, ported to JavaScr
 
 ### More hackathon tools
 ```bash
-wren test -- npm test           # run your tests: Byte cheers a pass and sulks at a failure
-wren mood happy                 # make Byte react from any script or git hook
-wren pitch --minutes 3          # rehearse section by section; Byte gets alert in the last 15 s
+wren test -- npm test           # run your tests: Mishti cheers a pass and sulks at a failure
+wren mood happy                 # make Mishti react from any script or git hook
+wren pitch --minutes 3          # rehearse section by section; Mishti gets alert in the last 15 s
 wren scout healthcare           # open Devpost hackathons ranked for your skills
 wren scout --weekly             # how to run it every Monday (saved into the second brain)
 ```
@@ -121,14 +166,24 @@ IDEAS.md         500 ideas / roadmap
 tests/           python -m unittest discover tests
 ```
 
-## Honest status (v0.1)
+## Honest status (v0.4)
+- ✅ 77 Python tests + extension/pet smoke tests. Deep research, decide and team mode are tested against a fake internet
+  covering every API, and team mode against a real git repo with planted integration breaks.
+- ⚠️ From the build sandbox only GitHub was reachable live; the other APIs were checked against their 2026 docs and live
+  calls made from a browser. Semantic Scholar's anonymous pool often returns 429 — Wren skips it after one failure.
+- ⚠️ Team check uses pattern matching (FastAPI/Flask/Express/Next.js routes, fetch/axios calls). It will miss routes built
+  dynamically; treat it as a strong net, not a proof.
+- ⚠️ `wren decide` scores are heuristics grounded in published rubrics, not a trained predictor of winning — no study of
+  what predicts winning exists. Use it to find the riskiest assumption fast.
+
+### Earlier status (v0.1–0.3)
 - ✅ 38 tests pass in CI on Windows, macOS and Linux (Python 3.10 and 3.12): engine, research graph with judge loop, brain, scanner, local API, VS Code extension (against a mocked VS Code), VSIX packaging, site.
 - ✅ Live-tested against GitHub search. arXiv, OpenAlex, Semantic Scholar, HN and Devpost parsers are tested with fixtures. The Devpost search endpoint is unofficial, so it's best-effort.
 - ⚠️ Not yet run end to end with a real AI brain. The AI path is tested with a fake model, and a failing brain degrades to offline output. Run `wren doctor` and a first research to confirm on your machine.
 - ✅ The MCP server is tested over real stdio (handshake, tools, errors).
-- ✅ Byte's real desktop window is opened, dragged, thrown, played with and closed in CI on Windows and macOS. Its brain is tested in Python and JavaScript.
+- ✅ Mishti's real desktop window is opened, dragged, thrown, played with and closed in CI on Windows and macOS. Its brain is tested in Python and JavaScript.
 - ✅ The LangGraph path is verified in CI (separate job with `langgraph` installed). Without it, the built-in runner takes over.
-- ⚠️ Perching on the active window is Windows-only for now. On macOS and Linux, Byte stays on the taskbar line, and most Linux desktops show it on a dark square (Tk can't do transparency there).
+- ⚠️ Perching on the active window is Windows-only for now. On macOS and Linux, Mishti stays on the taskbar line, and most Linux desktops show it on a dark square (Tk can't do transparency there).
 - ⚠️ `wren scout` uses Devpost's public JSON (unofficial, best-effort). It's tested with fixtures.
 
 ## Contributing

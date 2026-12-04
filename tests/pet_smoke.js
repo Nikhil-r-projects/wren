@@ -1,4 +1,4 @@
-// Runs the website's Byte for 3 simulated minutes and checks it behaves like the Python brain.
+// Runs the website's Mishti for 3 simulated minutes and checks it behaves like the Python brain.
 const fs = require("fs"), path = require("path"), assert = require("assert");
 const { Pet, Ledge } = require(path.join(__dirname, "..", "site", "_src", "pet.js"));
 const sheet = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wren", "data", "cat", "sheet.json"), "utf8"));

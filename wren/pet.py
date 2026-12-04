@@ -1,6 +1,6 @@
-"""Byte's brain: a GUI-free desktop-pet simulation (physics + behaviour), fully unit-tested.
+"""Mishti's brain: a GUI-free desktop-pet simulation (physics + behaviour), fully unit-tested.
 
-Coordinates are screen pixels; (x, y) is the point between Byte's paws. A front-end (Tk desktop
+Coordinates are screen pixels; (x, y) is the point between Mishti's paws. A front-end (Tk desktop
 window, or the website's JS twin) feeds in the screen, ledges, pointer and clicks, then draws
 `anim`/`frame`/`facing` and the `fx` list.
 """
@@ -126,7 +126,7 @@ class Pet:
         self.set("fall")
 
     def hover(self, px: float, py: float, t: float):
-        """Petting = moving the pointer back and forth over Byte."""
+        """Petting = moving the pointer back and forth over Mishti."""
         if not self.hit(px, py) or self.state in ("held", "fall", "jump"):
             self._pet_motion = []
             return
@@ -140,7 +140,7 @@ class Pet:
             self._pet_motion = []
 
     def poke(self):
-        """Single click: Byte meows (double-click is handled by the front-end: opens chat)."""
+        """Single click: Mishti meows (double-click is handled by the front-end: opens chat)."""
         if self.ledge and self.state not in ("held", "sleep"):
             self.set("meow", 0.6)
         elif self.state == "sleep":

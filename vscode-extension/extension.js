@@ -313,6 +313,36 @@ function activate(ctx) {
     t.sendText(`${pythonCandidates()[0]} -m wren hack start ${Number(h) || 24}`); t.show();
     setTimeout(refreshStatus, 2500);
   });
+  reg("wren.decide", async () => {
+    const topic = await vscode.window.showInputBox({ prompt: "Problem statement / track" });
+    if (!topic) return;
+    const ideas = await vscode.window.showInputBox({ prompt: "Candidate ideas, separated by ;", placeHolder: "idea A; idea B; idea C" });
+    if (!ideas) return;
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Mishti is reading 100+ papers and 50+ sources…" },
+      () => call("POST", "/decide", { topic, ideas }));
+    const doc = await vscode.workspace.openTextDocument({ content: r.markdown, language: "markdown" });
+    await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside);
+    vscode.window.showInformationMessage(`Build: ${r.pick} (${r.confidence} confidence)`);
+  });
+  reg("wren.teamCheck", async () => {
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Checking the team contract…" },
+      () => call("POST", "/team/check", {}));
+    if (!r.findings || !r.findings.length) return vscode.window.showInformationMessage(r.ok ? "Team check: contract, code and env agree. Safe to push." : r.markdown);
+    const items = r.findings.map((f) => ({ label: `${f.severity.toUpperCase()} [${f.scenario}] ${f.title}`,
+      description: f.file ? `${f.file}${f.line ? ":" + f.line : ""}` : "", detail: `Fix: ${f.fix}`, f }));
+    const pick = await vscode.window.showQuickPick(items, { placeHolder: "Integration risks — pick one to jump to it", matchOnDetail: true });
+    if (pick && pick.f.file) showMe(pick.f.file, pick.f.line || 1, pick.f.title);
+  });
+  reg("wren.teamFeature", async () => {
+    const d = await vscode.window.showInputBox({ prompt: "What do you need from another teammate's module?", placeHolder: "add comments on reports" });
+    if (!d) return;
+    const t = vscode.window.createTerminal("Wren team");
+    t.sendText(`${pythonCandidates()[0]} -m wren team feature ${JSON.stringify(d)}`); t.show();
+  });
+  reg("wren.setup", async () => {
+    const t = vscode.window.createTerminal("Wren setup");
+    t.sendText(`${pythonCandidates()[0]} -m wren setup`); t.show();
+  });
   reg("wren.remember", async () => {
     const s = selection();
     if (!s) return;

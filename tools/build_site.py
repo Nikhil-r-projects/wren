@@ -28,7 +28,7 @@ HEADER = """<a class="skip" href="#main">Skip to content</a>
   <button class="icon-btn" id="menuBtn" aria-expanded="false" aria-controls="nav">☰ Menu</button>
   <nav class="links" id="nav" aria-label="Main">
     <a href="index.html#how">How it works</a><a href="index.html#features">Features</a><a href="index.html#install">Install</a>
-    <a href="index.html#faq">FAQ</a><a href="play.html">Play with Byte</a><a href="customize.html">Customize</a>
+    <a href="index.html#faq">FAQ</a><a href="play.html">Play with Mishti</a><a href="customize.html">Customize</a>
     <a href="https://github.com/Nikhil-r-projects/wren">GitHub</a>
     <div class="search" role="search"><input id="q" type="search" placeholder="Search…" aria-label="Search the site"><div class="results" id="results"></div></div>
     <button class="icon-btn" id="themeBtn" type="button">☾ Dark</button>
@@ -43,14 +43,14 @@ FOOTER = """<footer><div class="bar">
 <a class="fab" href="https://github.com/Nikhil-r-projects/wren/issues/new" aria-label="Contact the Wren team: open a GitHub issue">💬 Talk to us</a>
 <button class="icon-btn" id="toTop" type="button" aria-label="Back to top">↑ Top</button>
 <div class="toast" role="status" aria-live="polite"></div>
-<script>window.WREN_MASCOTS=__MASCOTS__;window.WREN_SPECIALISTS=__SPECIALISTS__;window.WREN_CAT=__CAT__;window.BYTE_SVG=__BYTESVG__;</script>
+<script>window.WREN_MASCOTS=__MASCOTS__;window.WREN_SPECIALISTS=__SPECIALISTS__;window.WREN_CAT=__CAT__;window.MISHTI_SVG=__MISHTISVG__;</script>
 <script src="assets/mascot.js"></script>
 <script src="assets/pet.js"></script>
 <script src="assets/site.js"></script>"""
 
 NOT_FOUND = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Page not found — Wren</title><meta name="description" content="This page doesn't exist.">__HEAD__</head><body>__HEADER__
-<main id="main"><section style="text-align:center"><div style="width:160px;margin:auto">__BYTE__</div>
+<main id="main"><section style="text-align:center"><div style="width:160px;margin:auto">__MISHTI__</div>
 <h1>Lost? Even owls get lost.</h1><p class="lede" style="margin:auto">That page doesn't exist.</p>
 <div class="cta" style="justify-content:center"><a class="btn primary" href="index.html">Back home</a></div></section></main>__FOOTER__</body></html>"""
 
@@ -64,7 +64,7 @@ def build():
     (OUT / "assets" / "cat").mkdir(exist_ok=True)
     shutil.copy(ROOT / "wren" / "data" / "cat" / "sheet.png", OUT / "assets" / "cat" / "sheet.png")
     (OUT / "assets" / "favicon.svg").write_text(pixelcat.favicon_svg(), encoding="utf-8")
-    (OUT / "assets" / "byte-animated.svg").write_text(pixelcat.logo_svg(256), encoding="utf-8")
+    (OUT / "assets" / "mishti-animated.svg").write_text(pixelcat.logo_svg(256), encoding="utf-8")
     shutil.copy(ROOT / "docs" / "assets" / "social-card.png", OUT / "assets" / "social-card.png")
     (OUT / "assets" / "wren-animated.svg").write_text(animated_svg("wren", "#F2A541", 256), encoding="utf-8")
     mascots = (ROOT / "wren" / "data" / "mascots.json").read_text(encoding="utf-8")
@@ -73,7 +73,7 @@ def build():
     logo = pixelcat.logo_svg(34).replace("<svg ", '<svg aria-hidden="true" ', 1)
     sub = {
         "__HEAD__": HEAD, "__HEADER__": HEADER, "__FOOTER__": FOOTER, "__LOGO__": logo,
-        "__BYTE__": pixelcat.logo_svg(160), "__BYTESVG__": json.dumps(pixelcat.logo_svg(90, animated=False)),
+        "__MISHTI__": pixelcat.logo_svg(160), "__MISHTISVG__": json.dumps(pixelcat.logo_svg(90, animated=False)),
         "__MASCOTS__": json.dumps(json.loads(mascots)), "__SPECIALISTS__": specs,
         "__UPDATED__": datetime.date.today().isoformat(),
         "__CAT__": (ROOT / "wren" / "data" / "cat" / "sheet.json").read_text(encoding="utf-8").replace("\n", ""),

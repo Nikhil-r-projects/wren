@@ -1,4 +1,4 @@
-"""Byte on your desktop (Tk, ships with Python).
+"""Mishti on your desktop (Tk, ships with Python).
 
   • walks along the taskbar, sits, grooms, stretches, naps, meows
   • hops onto the top edge of the window you're using (Windows) and falls off when it moves
@@ -30,7 +30,7 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
     try:
         import tkinter as tk
     except ImportError:
-        raise SystemExit("Byte needs Tk. On Windows/macOS it ships with python.org Python; on Linux: sudo apt install python3-tk")
+        raise SystemExit("Mishti needs Tk. On Windows/macOS it ships with python.org Python; on Linux: sudo apt install python3-tk")
     from wren.mascot import build_chat_panel, ensure_engine
 
     cfg = config.load()
@@ -72,7 +72,7 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
         cv.pack()
         return win, cv
 
-    head = 18  # px of headroom (in sprite pixels) for hearts / zzz above Byte
+    head = 18  # px of headroom (in sprite pixels) for hearts / zzz above Mishti
     pet = Pet(scale=scale)
     W, H = pet.size
     win, cv = make_window(W, H + head * scale)
@@ -131,7 +131,8 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
         if state["dragging"]:
             pet.release()
         elif state["press"]:
-            root.after(260, lambda t=state["press"][2]: (pet.poke() if state.get("dbl_at", 0) < t else None))
+            x, y, t = state["press"]
+            root.after(260, lambda: (pet.poke(), open_menu(x, y)) if state.get("dbl_at", 0) < t else None)
         state["press"] = None
         state["dragging"] = False
 
@@ -164,23 +165,52 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
         c["mascot"]["pixel_scale"] = s
         config.save(c)
 
-    menu = tk.Menu(root, tearoff=0)
-    play = tk.Menu(menu, tearoff=0)
-    play.add_command(label="🔴 Laser pointer (follows your mouse)", command=lambda: set_play("laser"))
-    play.add_command(label="🧶 Yarn ball (drag & throw it)", command=lambda: set_play("yarn"))
-    play.add_command(label="🐭 Toy mouse", command=lambda: set_play("mouse"))
+    # ---------------- Mishti's menu: click the cat → small box of things you need, "Let's play" last
+    import webbrowser
+
+    def dashboard():
+        webbrowser.open(f"{client.base}/hud?token={client.token}")
+
+    def bg_call(path, body=None):
+        threading.Thread(target=lambda: client.call("POST", path, body or {}, timeout=30), daemon=True).start()
+
+    STYLE = dict(tearoff=0, bg="#1b1b1f", fg="#f2f2f2", activebackground=accent, activeforeground="#1c1c1c",
+                 bd=0, font=("Segoe UI", 10))
+    menu = tk.Menu(root, **STYLE)
+    play = tk.Menu(menu, **STYLE)
+    play.add_command(label="🔴  Laser pointer (follows your mouse)", command=lambda: set_play("laser"))
+    play.add_command(label="🧶  Yarn ball (drag & throw it)", command=lambda: set_play("yarn"))
+    play.add_command(label="🐭  Toy mouse", command=lambda: set_play("mouse"))
+    play.add_command(label="🐟  Feed a treat", command=lambda: (pet.set("happy", 2.0), pet.fx.append(("heart", pet.x, pet.y - 34 * pet.scale, 1.4))))
+    play.add_command(label="😴  Nap time", command=lambda: pet.set("sleep", 30))
+    play.add_separator()
     play.add_command(label="Stop playing", command=lambda: set_play(None) if pet.play else None)
-    sizes = tk.Menu(menu, tearoff=0)
+    more = tk.Menu(menu, **STYLE)
+    sizes = tk.Menu(more, **STYLE)
     for s in (2, 3, 4, 5, 6):
         sizes.add_command(label=f"{s}×", command=lambda s=s: set_size(s))
-    menu.add_command(label="Chat with Wren", command=toggle_panel)
-    menu.add_cascade(label="Play", menu=play)
-    menu.add_command(label="Feed a treat", command=lambda: (pet.set("happy", 2.0), pet.fx.append(("heart", pet.x, pet.y - 34 * pet.scale, 1.4))))
-    menu.add_command(label="Nap", command=lambda: pet.set("sleep", 30))
-    menu.add_cascade(label="Size", menu=sizes)
-    menu.add_command(label="Hide 10 minutes", command=lambda: (win.withdraw(), root.after(600000, win.deiconify)))
+    more.add_cascade(label="Size", menu=sizes)
+    more.add_command(label="Re-index second brain", command=lambda: bg_call("/index", {"force": True}))
+    more.add_command(label="Hide 10 minutes", command=lambda: (win.withdraw(), root.after(600000, win.deiconify)))
+    more.add_command(label="Quit Mishti", command=lambda: quit_all())
+
+    menu.add_command(label="💬  Open chatbot", command=lambda: toggle_panel("ask"))
+    menu.add_command(label="🔬  Deep research (100+ papers)", command=lambda: toggle_panel("research"))
+    menu.add_command(label="🏆  Pick the winning idea", command=lambda: toggle_panel("decide"))
+    menu.add_command(label="✨  Prompt Pro", command=lambda: toggle_panel("prompt"))
+    menu.add_command(label="🛡  Review my code", command=lambda: toggle_panel("review"))
+    menu.add_command(label="👥  Team check (conflicts & contracts)", command=lambda: toggle_panel("team"))
+    menu.add_command(label="📊  Open dashboard", command=dashboard)
+    menu.add_cascade(label="⚙  More", menu=more)
     menu.add_separator()
-    menu.add_command(label="Quit Byte", command=lambda: quit_all())
+    menu.add_cascade(label="🐾  Let's play", menu=play)
+
+    def open_menu(x, y):
+        try:
+            menu.tk_popup(int(x), int(y) - 10)
+        finally:
+            menu.grab_release()
+    state["open_menu"] = open_menu
 
     for w in (cv,):
         w.bind("<ButtonPress-1>", on_press)
@@ -237,7 +267,7 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
         pet.hover(px, py, now)
         pet.step(dt, ledges, area, pointer=(px, py), mood=feeling)
 
-        # draw Byte
+        # draw Mishti
         _, idx, facing = pet.frame()
         cv.delete("all")
         cv.create_image(0, head * pet.scale, image=sprite(idx, facing, pet.scale), anchor="nw")

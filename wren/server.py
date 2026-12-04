@@ -104,6 +104,16 @@ class Engine:
         threading.Thread(target=work, daemon=True).start()
         return jid
 
+    def decide(self, ideas: str, topic: str, project=None) -> dict:
+        config.require(self.cfg, "web_research")
+        from wren import decide
+        ctx = self.ctx()
+        self.log("research", "decide: reading the evidence")
+        b = decide.brief(topic, ideas, mode=self.cfg.get("research", {}).get("rubric", "hackathon"),
+                         provider=None if ctx.provider.offline or not config.allowed(self.cfg, "send_to_ai") else ctx.provider)
+        self.log("done", f"decided: {b['ranked'][0]['idea'][:60]}")
+        return {"markdown": b["markdown"], "pick": b["ranked"][0]["idea"], "confidence": b["confidence"]}
+
     def prompt(self, description: str, project=None) -> dict:
         ctx = self.ctx()
         return promptpro.enhance(description, self.brain(project), ctx)
@@ -215,6 +225,11 @@ def make_handler(engine: Engine, token: str):
                     return self._send(200, engine.ask(b["question"], p))
                 if u.path == "/research":
                     return self._send(202, {"job": engine.start_research(b["topic"], int(b.get("hours", 24)), int(b.get("team", 4)), p)})
+                if u.path == "/decide":
+                    return self._send(200, engine.decide(b["ideas"], b.get("topic") or b["ideas"], p))
+                if u.path == "/team/check":
+                    from wren import team
+                    return self._send(200, team.check(p or engine.default_project))
                 if u.path == "/prompt":
                     return self._send(200, engine.prompt(b["description"], p))
                 if u.path == "/review":

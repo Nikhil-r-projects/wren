@@ -1,7 +1,7 @@
 """`wren pitch`: rehearse your pitch against the clock, section by section.
 
 Default split (from the pitch-time-limit specialist): problem 20% · demo 50% · impact 20% · ask 10%.
-Prompts come from your latest Wren research report when there is one. Byte gets alert in the
+Prompts come from your latest Wren research report when there is one. Mishti gets alert in the
 final 15 seconds and celebrates when you finish on time.
 """
 from __future__ import annotations

@@ -71,18 +71,18 @@ __FOOTER__
 (function(){
 const $=s=>document.querySelector(s),M=window.WREN_MASCOTS,S=window.WREN_SPECIALISTS,store=window.wrenStore;
 const SW=["#F2A541","#E07A5F","#81B29A","#6C9BD2","#B48EAD","#D4D4D4"];
-let st={character:"byte",accent:"#F2A541",size:96,corner:"bottom-right",provider:"auto",specialists:[]};
+let st={character:"mishti",accent:"#F2A541",size:96,corner:"bottom-right",provider:"auto",specialists:[]};
 try{st={...st,...JSON.parse(store.get("wren-setup")||"{}")}}catch{}
 function render(){
-  $("#chars").innerHTML=`<button type="button" class="char" aria-pressed="${st.character==="byte"}" data-c="byte">${window.BYTE_SVG}<div>Byte · desktop cat</div></button>`+["wren","owl","cat"].map(n=>`<button type="button" class="char" aria-pressed="${st.character===n}" data-c="${n}">${mascotSVG(n,st.accent)}<div>${M[n].name}</div></button>`).join("");
+  $("#chars").innerHTML=`<button type="button" class="char" aria-pressed="${st.character==="mishti"}" data-c="mishti">${window.MISHTI_SVG}<div>Mishti · desktop cat</div></button>`+["wren","owl","cat"].map(n=>`<button type="button" class="char" aria-pressed="${st.character===n}" data-c="${n}">${mascotSVG(n,st.accent)}<div>${M[n].name}</div></button>`).join("");
   document.querySelectorAll(".char").forEach(b=>b.onclick=()=>{st.character=b.dataset.c;render()});
   $("#swatches").innerHTML=SW.map(c=>`<button type="button" class="sw" style="background:${c}" aria-label="Colour ${c}" aria-pressed="${st.accent.toLowerCase()===c.toLowerCase()}" data-v="${c}"></button>`).join("");
   document.querySelectorAll(".sw").forEach(b=>b.onclick=()=>{st.accent=b.dataset.v;$("#hex").value="";render()});
   $("#size").value=st.size;$("#sizeOut").textContent=st.size;$("#corner").value=st.corner;$("#provider").value=st.provider;
   const p=$("#preview");
-  if(st.character==="byte"){p.style.width="100%";p.style.height="300px";startByte(p)}
-  else{stopByte();p.style.width=p.style.height=(st.size*2)+"px";if(window.__live)window.__live.set({name:st.character,accent:st.accent});else{p.innerHTML="";window.__live=WrenMascot.live(p,{name:st.character,accent:st.accent})}}
-  $("#blurb").textContent=st.character==="byte"?`Byte walks your taskbar, perches on your windows, and plays. Pixel size ${pxScale()}×.`:M[st.character].blurb+` Shown at ${st.size}px (preview is 2× for clarity).`;
+  if(st.character==="mishti"){p.style.width="100%";p.style.height="300px";startMishti(p)}
+  else{stopMishti();p.style.width=p.style.height=(st.size*2)+"px";if(window.__live)window.__live.set({name:st.character,accent:st.accent});else{p.innerHTML="";window.__live=WrenMascot.live(p,{name:st.character,accent:st.accent})}}
+  $("#blurb").textContent=st.character==="mishti"?`Mishti walks your taskbar, perches on your windows, and plays. Pixel size ${pxScale()}×.`:M[st.character].blurb+` Shown at ${st.size}px (preview is 2× for clarity).`;
   store.set("wren-setup",JSON.stringify(st));
 }
 function pins(){const q=$("#pinSearch").value.toLowerCase();
@@ -91,27 +91,27 @@ function pins(){const q=$("#pinSearch").value.toLowerCase();
   $("#pinList").querySelectorAll("input").forEach(i=>i.onchange=()=>{const on=st.specialists.includes(i.value);
     if(i.checked&&!on){if(st.specialists.length>=20){i.checked=false;$("#pinErr").textContent="You can pin up to 20 specialists.";return}st.specialists.push(i.value)}
     if(!i.checked)st.specialists=st.specialists.filter(x=>x!==i.value);$("#pinErr").textContent="";store.set("wren-setup",JSON.stringify(st))})}
-$("#size").oninput=e=>{st.size=+e.target.value;render();if(window.__byte)window.__byte.pet.scale=pxScale()};
+$("#size").oninput=e=>{st.size=+e.target.value;render();if(window.__mishti)window.__mishti.pet.scale=pxScale()};
 function pxScale(){return Math.max(2,Math.min(6,Math.round(st.size/32)))}
-function stopByte(){if(window.__byte){window.__byte.stop();window.__byte=null}}
-function startByte(el){if(window.__byte)return;if(window.__live){window.__live.stop();window.__live=null}el.innerHTML="";const cv=document.createElement("canvas");el.appendChild(cv);
+function stopMishti(){if(window.__mishti){window.__mishti.stop();window.__mishti=null}}
+function startMishti(el){if(window.__mishti)return;if(window.__live){window.__live.stop();window.__live=null}el.innerHTML="";const cv=document.createElement("canvas");el.appendChild(cv);
  const ctx=cv.getContext("2d"),img=new Image();img.src="assets/cat/sheet.png";const pet=new WrenPet.Pet(window.WREN_CAT,{x:80,y:10,scale:pxScale()});let run=true,last=performance.now(),mood="idle";
  const fit=()=>{const r=el.getBoundingClientRect(),d=devicePixelRatio||1;cv.width=r.width*d;cv.height=r.height*d;cv.style.width=r.width+"px";cv.style.height=r.height+"px";ctx.setTransform(d,0,0,d,0,0);return r};
  let r=fit();const loop=n=>{if(!run)return;const dt=(n-last)/1000;last=n;pet.step(dt,[new WrenPet.Ledge(10,r.width-10,r.height-12)],[0,0,r.width,r.height],null,mood);ctx.clearRect(0,0,r.width,r.height);if(img.complete)WrenPet.draw(ctx,pet,img);requestAnimationFrame(loop)};
- requestAnimationFrame(loop);window.__byte={pet,stop(){run=false},mood(m){mood=m}}}$("#corner").onchange=e=>{st.corner=e.target.value;render()};$("#provider").onchange=e=>{st.provider=e.target.value;render()};
+ requestAnimationFrame(loop);window.__mishti={pet,stop(){run=false},mood(m){mood=m}}}$("#corner").onchange=e=>{st.corner=e.target.value;render()};$("#provider").onchange=e=>{st.provider=e.target.value;render()};
 $("#hex").oninput=e=>{const v=e.target.value.trim();$("#hex").classList.remove("field-bad");$("#hexErr").textContent="";if(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)){st.accent=v;render()}};
 $("#pinSearch").oninput=pins;
 $("#f").onsubmit=e=>{e.preventDefault();const errs=[];const v=$("#hex").value.trim();
   if(v&&!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)){errs.push("Colour must be a hex code like #F2A541.");$("#hex").classList.add("field-bad");$("#hexErr").textContent="Use # followed by 3 or 6 hex digits."}
   const es=$("#errsum");if(errs.length){es.innerHTML="<b>Please fix:</b><br>"+errs.join("<br>");es.style.display="block";es.focus();$("#ok").style.display="none";return}
   es.style.display="none";
-  const out={version:1,mascot:st.character==="byte"?{style:"pixel",pixel_scale:pxScale(),corner:st.corner}:{style:"vector",character:st.character,accent:st.accent,size:st.size,corner:st.corner},provider:st.provider,specialists:st.specialists};
+  const out={version:1,mascot:st.character==="mishti"?{style:"pixel",pixel_scale:pxScale(),corner:st.corner}:{style:"vector",character:st.character,accent:st.accent,size:st.size,corner:st.corner},provider:st.provider,specialists:st.specialists};
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:"application/json"}));a.download="wren.config.json";a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),1000);const ok=$("#ok");ok.style.display="block";ok.focus();toast("Exported wren.config.json")};
 const dlg=$("#confirm");$("#resetBtn").onclick=()=>dlg.showModal();$("#cNo").onclick=()=>dlg.close();
-$("#cYes").onclick=()=>{store.set("wren-setup","{}");st={character:"byte",accent:"#F2A541",size:96,corner:"bottom-right",provider:"auto",specialists:[]};dlg.close();render();pins();toast("Reset")};
+$("#cYes").onclick=()=>{store.set("wren-setup","{}");st={character:"mishti",accent:"#F2A541",size:96,corner:"bottom-right",provider:"auto",specialists:[]};dlg.close();render();pins();toast("Reset")};
 document.querySelectorAll("[data-mood]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-mood]").forEach(x=>x.setAttribute("aria-pressed",x===b));
- if(window.__byte){const m=b.dataset.mood;window.__byte.mood(m==="idle"?"idle":m)}else if(window.__live)window.__live.set({state:b.dataset.mood})});
+ if(window.__mishti){const m=b.dataset.mood;window.__mishti.mood(m==="idle"?"idle":m)}else if(window.__live)window.__live.set({state:b.dataset.mood})});
 render();pins();
 })();
 </script>

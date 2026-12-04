@@ -82,6 +82,16 @@ def cmd_init(a):
     print("\nNext: " + ACC("wren research \"<problem statement>\"") + "  ·  " + ACC("wren mascot") + "  ·  " + ACC("wren doctor"))
 
 
+def cmd_setup(a):
+    from wren import setup
+    setup.run(a.project, yes=a.yes, autostart=not a.no_autostart, launch=not a.no_launch)
+
+
+def cmd_uninstall(a):
+    from wren import setup
+    setup.uninstall()
+
+
 def cmd_doctor(a):
     from wren.doctor import checks
     cfg = config.load()
@@ -120,6 +130,10 @@ def cmd_research(a):
     def progress(stage, msg=""):
         print(f" {ACC('◆')} {stage:10} {DIM(msg)}  {DIM(f'{time.time() - t0:.0f}s')}")
 
+    if getattr(a, "quick", False):
+        cfg.setdefault("research", {})["depth"] = "quick"
+    if getattr(a, "rubric", None):
+        cfg.setdefault("research", {})["rubric"] = a.rubric
     ctx = _ctx(cfg, a.offline, progress)
     if not ctx.provider.offline:
         _need(cfg, "send_to_ai")
@@ -130,6 +144,10 @@ def cmd_research(a):
     if config.allowed(cfg, "read_project"):
         Brain(a.project).build()
     print(f"\n{OK} Report: {path}")
+    if st.get("deep"):
+        c = st["deep"]["coverage"]
+        print(f"   Read {c['papers']} papers + {c['other']} other sources · {c['claims']} evidence claims · "
+              f"pick: {st.get('decision_pick', '?')[:60]} ({st.get('decision_confidence', '?')} confidence)")
     if st.get("scores"):
         print(f"   Judge score {st['score_avg']}/10 · {len(st.get('sources', []))} sources · {st['seconds']}s · engine {st['engine']}")
     if a.print:
@@ -280,6 +298,80 @@ def cmd_pitch(a):
         print("\nstopped")
 
 
+def cmd_decide(a):
+    cfg = config.load()
+    _need(cfg, "web_research")
+    from wren import decide, deep
+    deep.OPENALEX_KEY = cfg.get("research", {}).get("openalex_key", "")
+    ctx = _ctx(cfg, a.offline, lambda *_: None)
+    if not ctx.provider.offline and not config.allowed(cfg, "send_to_ai"):
+        ctx.provider = None
+    print(ACC(f"\n Reading the evidence for: {a.topic}\n"))
+    b = decide.brief(a.topic, a.ideas, hours=a.hours, team=a.team,
+                     mode=a.rubric or cfg.get("research", {}).get("rubric", "hackathon"),
+                     provider=None if (ctx.provider is None or ctx.provider.offline) else ctx.provider,
+                     say=lambda m: print(f" {ACC('◆')} {DIM(m)}"))
+    d = config.project_state(a.project) / "research"
+    d.mkdir(parents=True, exist_ok=True)
+    from wren.orchestrator import slug
+    path = d / f"{time.strftime('%Y%m%d-%H%M')}-decide-{slug(a.topic)}.md"
+    path.write_text(b["markdown"], encoding="utf-8")
+    top = b["ranked"][0]
+    print(f"\n{OK} Build: {top['idea']}  ({top['total']}/10, {b['confidence']} confidence — {b['confidence_why']})")
+    risky = top["assumptions"][0]
+    print(f"   Riskiest assumption: {risky['assumption']} → {decide.TESTS[risky['assumption']]}")
+    print(f"   Full brief: {path}")
+
+
+def cmd_team(a):
+    from wren import team, team_scenarios
+    cfg = config.load()
+    me = a.me or os.environ.get("WREN_ME") or cfg.get("team", {}).get("me") or ""
+    if a.action == "init":
+        if not a.text:
+            raise SystemExit('usage: wren team init "<idea>" --members "Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch"')
+        plan, files = team.init(" ".join(a.text), a.members or "", a.stack, a.hours, a.project)
+        hook = team.install_hook(a.project)
+        print(f"{OK} Team plan for {len(plan['members'])} people · {len(plan['endpoints'])} endpoints · stack {plan['stack']}")
+        for m in plan["members"]:
+            print(f"   {ACC(m['name']):12} {m['role']:9} → .wren-team/tasks/{m['handle']}.md")
+        print(f"   Contract: .wren-team/contract.ts / contract.py / openapi.yaml · mocks in .wren-team/mocks/")
+        print(f"   {'pre-push check installed' if hook else 'run `git init` then `wren team hook` for the pre-push check'}")
+        print(DIM("   Commit .wren-team/, TEAM.md, .github/CODEOWNERS and push — every teammate then runs: wren team sync --me <name>"))
+    elif a.action == "check":
+        r = team.check(a.project, me)
+        print(r["markdown"])
+        if a.strict and not r["ok"]:
+            raise SystemExit(1)
+    elif a.action == "feature":
+        r = team.feature(" ".join(a.text), me or None, a.project)
+        print(f"{OK} Contract v{r['version']}: " + "; ".join(r["change"]))
+        for who, what in r["actions"]:
+            print(f"   → {ACC(who)}: {what}")
+        print(DIM("   Commit and push .wren-team/ so they see it on `wren team sync`."))
+    elif a.action == "announce":
+        e = team.announce(" ".join(a.text), a.to.split(",") if a.to else None, me or None, a.project)
+        print(f"{OK} Told {', '.join(e['to'])}. Commit + push .wren-team/feed.md.")
+    elif a.action == "sync":
+        if not me:
+            raise SystemExit("who are you? wren team sync --me <your name>   (or: wren config set team.me <name>)")
+        r = team.sync(me, a.project, pull=not a.no_pull)
+        print(r["new"] or f"{OK} Nothing new for {me}.")
+        if r["open_tasks"]:
+            print(ACC("\n Your next tasks"))
+            for t in r["open_tasks"][:4]:
+                print(f"   {t['id']} {DIM(t['due'])}  {t['do']}")
+    elif a.action == "done":
+        print(OK if team.done(me, a.text[0], a.project) else "no such task")
+    elif a.action == "context":
+        print(team.context(me, a.project))
+    elif a.action == "hook":
+        h = team.install_hook(a.project)
+        print(f"{OK} {h}" if h else "not a git repo")
+    elif a.action == "scenarios":
+        print(team_scenarios.markdown())
+
+
 def cmd_scout(a):
     from wren import scout
     if a.weekly:
@@ -312,7 +404,7 @@ def cmd_scout(a):
 
 
 def cmd_test(a):
-    """Run your test command; Byte celebrates a pass and sulks at a failure."""
+    """Run your test command; Mishti celebrates a pass and sulks at a failure."""
     cmd = a.command[1:] if a.command and a.command[0] == "--" else a.command
     if not cmd:
         root = config.project_dir(a.project)
@@ -363,6 +455,12 @@ def main(argv=None) -> int:
     s = sub.add_parser("init", help="first-time setup + permissions")
     s.add_argument("-y", "--yes", action="store_true", help="accept defaults")
     s.set_defaults(fn=cmd_init)
+    s = sub.add_parser("setup", help="ONE command: agree to the terms once, then everything is configured")
+    s.add_argument("-y", "--yes", action="store_true", help="agree without the prompt (CI / scripted installs)")
+    s.add_argument("--no-autostart", action="store_true")
+    s.add_argument("--no-launch", action="store_true")
+    s.set_defaults(fn=cmd_setup)
+    sub.add_parser("uninstall", help="undo setup (autostart, MCP registrations, permissions)").set_defaults(fn=cmd_uninstall)
     sub.add_parser("doctor", help="what works, what doesn't").set_defaults(fn=cmd_doctor)
     s = sub.add_parser("permissions", help="list/grant/revoke permissions")
     s.add_argument("action", nargs="?", default="list", choices=["list", "grant", "revoke"])
@@ -379,7 +477,17 @@ def main(argv=None) -> int:
     s.add_argument("--team", type=int, default=4)
     s.add_argument("--offline", action="store_true", help="no AI, rule-based")
     s.add_argument("--print", action="store_true", help="print the report")
+    s.add_argument("--quick", action="store_true", help="fast scan (~30 sources) instead of deep (100+ papers, 50+ other)")
+    s.add_argument("--rubric", choices=["hackathon", "corporate", "sih"], help="judging rubric to score ideas against")
     s.set_defaults(fn=cmd_research)
+    s = sub.add_parser("decide", help="pick the winning idea: rubric scores, certainties vs uncertainties, riskiest assumption")
+    s.add_argument("topic", help="problem statement / track")
+    s.add_argument("ideas", help="candidate ideas separated by ';'")
+    s.add_argument("--rubric", choices=["hackathon", "corporate", "sih"], default=None)
+    s.add_argument("--hours", type=int, default=24)
+    s.add_argument("--team", type=int, default=4)
+    s.add_argument("--offline", action="store_true")
+    s.set_defaults(fn=cmd_decide)
     s = sub.add_parser("ask", help="ask about your project (uses the second brain)")
     s.add_argument("question", nargs="+")
     s.add_argument("--offline", action="store_true")
@@ -416,7 +524,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("serve", help="run the local engine (VS Code + mascot use it)")
     s.add_argument("--port", type=int)
     s.set_defaults(fn=cmd_serve)
-    s = sub.add_parser("mascot", help="Byte the desktop cat (or --vector for the vector mascot)")
+    s = sub.add_parser("mascot", help="Mishti the desktop cat (or --vector for the vector mascot)")
     s.add_argument("--vector", action="store_true")
     s.set_defaults(fn=cmd_mascot)
     sub.add_parser("pet", help="alias for `wren mascot`").set_defaults(fn=cmd_mascot)
@@ -427,6 +535,17 @@ def main(argv=None) -> int:
     s = sub.add_parser("pitch", help="rehearse your pitch against the clock")
     s.add_argument("--minutes", type=float, default=3)
     s.set_defaults(fn=cmd_pitch)
+    s = sub.add_parser("team", help="team mode: contract, owners, drift check, change propagation (4–5 people)")
+    s.add_argument("action", choices=["init", "check", "feature", "announce", "sync", "done", "context", "hook", "scenarios"])
+    s.add_argument("text", nargs="*")
+    s.add_argument("--members", help='"Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch"')
+    s.add_argument("--stack", default="react-fastapi", choices=["react-fastapi", "react-express", "nextjs"])
+    s.add_argument("--hours", type=int, default=24)
+    s.add_argument("--me", help="your name in the team plan (or WREN_ME / config team.me)")
+    s.add_argument("--to", help="comma list of names or roles (frontend,backend,ml,…)")
+    s.add_argument("--strict", action="store_true", help="exit 1 on high/critical (pre-push, CI)")
+    s.add_argument("--no-pull", action="store_true")
+    s.set_defaults(fn=cmd_team)
     s = sub.add_parser("scout", help="find open hackathons that fit your skills (Devpost)")
     s.add_argument("query", nargs="?", default="")
     s.add_argument("--skills", help="comma-separated, e.g. python,iot,healthcare")
@@ -434,7 +553,7 @@ def main(argv=None) -> int:
     s.add_argument("--save", action="store_true", help="save to the second brain")
     s.add_argument("--weekly", action="store_true", help="how to run it every week")
     s.set_defaults(fn=cmd_scout)
-    s = sub.add_parser("test", help="run your tests; Byte celebrates or sulks (wren test -- npm test)")
+    s = sub.add_parser("test", help="run your tests; Mishti celebrates or sulks (wren test -- npm test)")
     s.add_argument("command", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_test)
     sub.add_parser("mcp", help="MCP server for Claude Code / Cursor: claude mcp add wren -- wren mcp").set_defaults(fn=cmd_mcp)

@@ -273,7 +273,7 @@ Roadmap and contribution menu. ✅ = already in v0.1. Pick one, open an issue, s
 250. Localised CLI messages.
 
 ## K. Mascot (251–275)
-_v0.3: Byte the pixel desktop cat (walk, perch on the active window, drag/throw, pet, laser/yarn/mouse play, test reactions)._
+_v0.3: Mishti the pixel desktop cat (walk, perch on the active window, drag/throw, pet, laser/yarn/mouse play, test reactions)._
 251. ✅ Three characters from one vector file; colour, size and corner customisable.
 252. ✅ Drag anywhere, idle bob and blink, "thinking" dots while working.
 253. ✅ Chat bubble with Ask, Research, Prompt Pro, Review and Voice.
