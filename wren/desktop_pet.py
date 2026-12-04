@@ -110,7 +110,7 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
                 state["label"] = ""
         threading.Thread(target=work, daemon=True).start()
         if not state["quit"]:
-            root.after(2500, poll)
+            state["after_poll"] = root.after(2500, poll)
 
     # ---------------- input
     def on_press(e):
@@ -263,10 +263,16 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
             laser_cv.create_image(0, 0, image=sprite(FX_INDEX["laser"], 1, pet.scale), anchor="nw")
             off = 0 if winapi.IS_WIN else 14  # click-through on Windows; offset elsewhere so clicks still work
             laser_win.geometry(f"+{int(px - FW * pet.scale / 2 + off)}+{int(py - 20 * pet.scale + off)}")
-        root.after(16, tick)
+        state["after_tick"] = root.after(16, tick)
 
     def quit_all():
         state["quit"] = True
+        for k in ("after_tick", "after_poll"):
+            if state.get(k):
+                try:
+                    root.after_cancel(state[k])
+                except Exception:  # noqa: BLE001
+                    pass
         root.destroy()
 
     win.deiconify()

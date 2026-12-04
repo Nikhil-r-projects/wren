@@ -212,7 +212,7 @@ def run(project=None, quit_after_ms: int | None = None, client=None):
         if state["label"]:
             cv.create_text(size / 2, size + h_extra / 2, text=state["label"], fill=accent,
                            font=("Segoe UI", max(7, size // 11), "bold"))
-        root.after(40, draw)
+        state["after_draw"] = root.after(40, draw)
 
     def poll():
         def work():
@@ -227,7 +227,7 @@ def run(project=None, quit_after_ms: int | None = None, client=None):
             except Exception:  # noqa: BLE001
                 state["label"] = "offline"
         threading.Thread(target=work, daemon=True).start()
-        root.after(3000, poll)
+        state["after_poll"] = root.after(3000, poll)
 
     # ---- drag vs click ----
     def press(e):
@@ -264,5 +264,10 @@ def run(project=None, quit_after_ms: int | None = None, client=None):
     poll()
     if quit_after_ms:  # used by CI to prove the real window opens, animates and closes
         root.after(quit_after_ms // 2, toggle_panel)
-        root.after(quit_after_ms, root.destroy)
+        def _quit():
+            for k in ("after_draw", "after_poll"):
+                if state.get(k):
+                    root.after_cancel(state[k])
+            root.destroy()
+        root.after(quit_after_ms, _quit)
     root.mainloop()

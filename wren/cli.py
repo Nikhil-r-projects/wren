@@ -344,7 +344,17 @@ def cmd_install_vscode(a):
     subprocess.run([code, "--install-extension", str(vsix), "--force"], check=False)
 
 
+def _safe_streams():
+    """Windows consoles/pipes often use cp1252: never crash on ✔ ✘ ⏱ — fall back to replacements."""
+    for st in (sys.stdout, sys.stderr):
+        try:
+            st.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv=None) -> int:
+    _safe_streams()
     p = argparse.ArgumentParser(prog="wren", description="Wren — hackathon co-pilot")
     p.add_argument("--version", action="version", version=f"wren {__version__}")
     p.add_argument("-C", "--project", default=None, help="project folder (default: current)")
