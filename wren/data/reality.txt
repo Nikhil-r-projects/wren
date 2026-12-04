@@ -1,0 +1,165 @@
+# Real-world constraint library ("the backstab check").
+# Format: ## id | tags (comma) | trigger keywords (comma)
+#         R: how people / systems actually behave
+#         D: what to design instead
+# Add your own — keep each one about behaviour you've seen, not wishful thinking.
+
+## partial-adoption | all | app,platform,users,adopt,citizens,people
+R: Only a small slice of the target users will ever install your app, and most who do stop within weeks.
+D: Design so the system still works with 5-10% adoption: value for the first user alone, no "everyone must use it" assumption.
+
+## rules-ignored | civic,mobility,safety | traffic,rule,law,compliance,helmet,signal,parking,lane,violation,violations,jaywalking
+R: Many people ignore rules when nobody is watching (traffic signals, helmets, lane discipline, littering).
+D: Don't rely on voluntary compliance. Pair the app with enforcement or a physical nudge, and target the authority (police, municipality) as the real user.
+
+## novelty-dropoff | all | report,crowdsource,complaint,volunteer,community
+R: Crowdsourced reporting spikes in the first week, then collapses once the novelty is gone and nothing visibly changes.
+D: Close the loop: show the reporter what happened to their report. Use passive data (sensors, existing feeds) so you don't depend on people staying motivated.
+
+## gaming-rewards | all | reward,points,incentive,coins,gamify,leaderboard,cashback
+R: Any reward that can be faked will be faked (fake reports, duplicate accounts, GPS spoofing).
+D: Verify before rewarding (photo + location + time, cross-checks, rate limits). Reward outcomes, not submissions.
+
+## low-connectivity | india,rural,agri,health | rural,village,farmer,offline,network,connectivity
+R: Connectivity in rural areas and inside buildings is patchy. Apps that need live internet fail exactly where they're needed.
+D: Offline-first: local storage, SMS / USSD / IVR fallback, sync when back online.
+
+## low-end-phones | india,all | android,phone,mobile,device,india,bengaluru,bangalore
+R: Many target users run cheap Android phones with little storage and old OS versions. Big apps get uninstalled to free space.
+D: Keep the install small (PWA or under 15 MB), work on Android 8+, avoid heavy ML on device unless it's quantised.
+
+## language | india,all | language,hindi,kannada,tamil,regional,literacy,elderly,bengaluru,karnataka
+R: English-only text excludes most of the people you claim to help, and low literacy makes text-heavy UIs useless.
+D: Voice first, icons, regional languages (Bhashini or Sarvam-style models), and test with a real non-English user.
+
+## trust-payments | fintech,commerce | payment,wallet,money,upi,loan,pay
+R: People don't trust a new app with their money. Scams have made them suspicious of links and unknown payees.
+D: Ride on rails they already trust (UPI intents, bank apps). Never ask for PINs. Show who gets the money before they pay.
+
+## scam-surface | fintech,security,all | otp,link,verify,kyc,account
+R: Anything that sends OTPs or links will be imitated by scammers to fool your own users.
+D: Teach the "we will never ask" rule inside the app, use verified sender IDs, and make it easy to report impersonation.
+
+## privacy-law | all,india | data,personal,location,health,aadhaar,camera,face,tracking
+R: Collecting personal, location or health data triggers India's DPDP Act 2023 duties (consent, purpose limits, breach notice). Users also fear surveillance.
+D: Collect the minimum, process on device where possible, show a plain-language consent screen, and say in the pitch how you comply.
+
+## govt-data-flaky | civic,gov | government,open data,api,portal,municipal,records
+R: Government portals and open-data APIs go down, change format without notice, or are months out of date.
+D: Cache and snapshot the data, show "last updated" dates, and have a manual-upload fallback. Don't make the demo depend on a live gov API.
+
+## officials-incentive | civic,gov | officer,department,municipality,police,authority,ward
+R: Officials adopt tools that reduce their own workload or protect them from blame, not tools that create more public complaints.
+D: Pitch the dashboard that makes their job easier (auto-triage, duplicate merging, reports for their boss).
+
+## behaviour-gap | health,fitness,climate | habit,reminder,track,diet,exercise,medicine,adherence,carbon
+R: Knowing isn't doing. Reminder apps get muted, and people overstate their own healthy or green behaviour.
+D: Make the action effortless (defaults, one tap), involve a family member or doctor, and measure the behaviour, not self-reports.
+
+## elderly-ux | health,all | elderly,senior,old,parents,caregiver
+R: Elderly users struggle with small text, gestures and logins, and often share one phone in the family.
+D: Large targets, voice, no passwords (OTP or caregiver-managed), and a caregiver mode.
+
+## hardware-reality | iot,hardware,agri | sensor,iot,device,drone,camera,esp32,arduino,hardware
+R: Field hardware gets stolen, rained on, loses power, and goes out of calibration. Nobody maintains it after the pilot.
+D: Plan power (solar, sleep modes), enclosures, remote health checks and a cost per unit people will actually pay.
+
+## cost-to-user | all | subscription,price,cost,afford,premium,paid
+R: Your target users won't pay for a subscription. Free trials just mean churn.
+D: Find who saves money (a government body, an NGO, an employer, an insurer) and make them the payer, or use free plus very cheap.
+
+## ai-wrong | ai,health,legal,fintech | ai,llm,chatbot,gpt,model,diagnos,predict,advice
+R: AI answers will be wrong sometimes, and in health, legal or money cases a confident wrong answer hurts people.
+D: Show sources and confidence, refuse out-of-scope questions, keep a human in the loop for high-stakes calls, and log for audit.
+
+## ai-cost | ai | llm,gpt,api,inference,token
+R: An LLM call per user action gets expensive at scale, and free tiers have rate limits that break a live demo.
+D: Cache, use small local models where you can, batch, and have a non-AI fallback path for the demo.
+
+## cold-start | marketplace,social | marketplace,match,two-sided,buyers,sellers,community,network
+R: Two-sided platforms are empty on day one. Nobody joins an empty marketplace.
+D: Seed one side yourself (scrape or partner) and give single-player value before the network exists.
+
+## data-quality | ai,data | dataset,data,train,label,accuracy
+R: Real data is messy, biased and unlabeled. A 98% accuracy on a clean Kaggle dataset rarely survives contact with real users.
+D: Say where your data came from, test on messy real samples, and report honest metrics (precision and recall on the hard class).
+
+## emergency-false-alarm | safety,health | sos,emergency,alert,accident,fall,panic
+R: SOS features fire falsely (pocket presses, bumps), and responders start ignoring the alerts.
+D: Cancel window, confirmation, confidence thresholds, and escalate to family before emergency services.
+
+## women-safety-context | safety | women,harassment,safety,night,stalking
+R: In an unsafe moment, people can't unlock a phone and navigate an app. Sharing location can also expose a victim to an abuser.
+D: Hardware button or power-button triggers, silent mode, discreet UI, and careful control over who sees location.
+
+## education-attention | edtech | student,learn,course,teacher,school,exam,quiz
+R: Students optimise for exams and marks, not learning. Teachers have no time for new tools.
+D: Tie the tool to the exam or the syllabus, save teacher time first, work on shared or low-end devices.
+
+## farmers-trust | agri | farmer,crop,soil,mandi,agri,yield,pest
+R: Farmers trust other farmers and local agents more than apps, and decisions are seasonal and high-stakes.
+D: Work through FPOs or Krishi Kendras, give voice advice in the local language, and show results from nearby farms.
+
+## climate-greenwash | climate | carbon,green,sustainab,emission,recycl,waste,plastic
+R: People and companies overclaim green actions. Unless segregation and recycling are enforced, waste gets mixed again downstream.
+D: Verify (weight, photos, partner receipts) and design for the collection chain, not just the household.
+
+## health-regulation | health | medical,diagnos,patient,hospital,doctor,drug,prescription
+R: Medical software that diagnoses can count as a medical device, and hospitals won't integrate unverified tools.
+D: Position it as decision support or triage, follow ABDM / FHIR standards, and validate with a doctor on the team.
+
+## security-attackers | security,all | login,auth,api,admin,upload,password,server
+R: Bad actors will poke your public demo: scraping, credential stuffing, uploading malicious files.
+D: Rate limits, server-side keys only, input validation, no secrets in the frontend. Run `wren review` before you deploy.
+
+## demo-day-network | all | demo,live,wifi,venue
+R: Venue Wi-Fi fails during demos, and live APIs time out on stage.
+D: A recorded backup video, local mocks, cached responses, and a phone hotspot.
+
+## judges-time | all | pitch,judge,presentation,demo
+R: Judges see dozens of projects and remember one story and one moment, not your architecture.
+D: Open with a real person's problem, show one magic moment in the first 60 seconds, and keep the architecture to one slide.
+
+## existing-incumbent | all | app,platform,solution,startup
+R: There is almost always an existing app or government scheme doing something similar. Judges will ask "how is this different from X?"
+D: Name the incumbent yourself and show the specific gap (cost, language, offline, a user group they ignore).
+
+## accessibility | all | blind,deaf,disab,accessib,wheelchair
+R: Accessibility is usually an afterthought, and users with disabilities are rarely tested with.
+D: Screen-reader labels, captions, contrast and voice. Test with one real user if you can.
+
+## maintenance-after | all | ngo,pilot,deploy,scale,government
+R: Most pilots die when the hackathon team leaves. Nobody owns updates or servers.
+D: Free hosting, low maintenance, a clear owner organisation and a handover plan in the pitch.
+
+## spam-notifications | all | notification,alert,reminder,push,sms
+R: Too many notifications get the app muted or uninstalled.
+D: Fewer and more relevant alerts, user-controlled frequency, digests.
+
+## location-accuracy | mobility,civic | gps,location,map,track,route
+R: GPS drifts in cities and indoors, and users deny location permission.
+D: Snap to roads, allow manual pinning, and degrade gracefully without location.
+
+## queue-crowd | civic,health,mobility | queue,crowd,bus,metro,hospital,wait
+R: Crowd and wait-time data goes stale in minutes, and people won't keep updating it by hand.
+D: Use passive signals (ticket counts, Wi-Fi or BLE counts, CCTV counts) and show freshness.
+
+## caste-gender-bias | ai,all | hiring,loan,credit,score,recommend
+R: Models trained on historical data repeat social biases against women, castes and regions.
+D: Audit outcomes by group, remove proxies, and explain decisions.
+
+## ownership-of-data | all | share,consent,record,history
+R: Users want to see, export and delete their data, and they abandon apps that feel like a trap.
+D: Export and delete buttons and clear data ownership.
+
+## power-cuts | india,iot,health | power,electricity,battery,charging
+R: Power cuts and low battery are common, so devices and kiosks go dark.
+D: Battery-aware design, low-power modes, and offline queueing.
+
+## time-poor-users | all | busy,worker,daily wage,driver,delivery
+R: Daily-wage and gig workers can't spend time on onboarding or long forms.
+D: Under 30 seconds to value, WhatsApp-style flows, voice input.
+
+## whatsapp-gravity | india,all | chat,message,whatsapp,bot,community
+R: People live in WhatsApp and resist installing yet another app.
+D: Meet them in WhatsApp or Telegram (bot or share links) or a PWA. An app install should be optional.

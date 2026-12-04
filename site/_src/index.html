@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wren — the hackathon co-pilot that argues with your idea before the judges do</title>
+<meta name="description" content="Free, open-source hackathon co-pilot: deep research with credibility scores, a real-world reality check, timed build plans, pitch coaching, and a second brain inside VS Code, the terminal and a floating mascot.">
+__HEAD__
+</head>
+<body>
+__HEADER__
+<main id="main">
+<section class="hero" id="top">
+  <div>
+    <div class="kicker">Hackathon co-pilot · free · open source</div>
+    <h1>Argue with your idea before the judges do.</h1>
+    <p class="lede">Wren researches your problem statement, attacks it the way the real world will (people who ignore rules, users who drop off, scammers, no money, no network), finds the angle nobody built, then helps you build, review and pitch it. It lives in VS Code, your terminal, and as a little bird on your screen.</p>
+    <div class="cta"><a class="btn primary" href="#install">Install in 2 minutes</a><a class="btn ghost" href="customize.html">Pick your mascot</a></div>
+  </div>
+  <div class="stage" aria-hidden="true"><div class="blob"></div><div class="bob" data-mascot="wren" style="width:72%"></div>
+    <div class="bubble">“Only 5% of drivers will install this. Who's the real user — the traffic police?”</div></div>
+</section>
+
+<section id="how">
+  <h2>One run, eight agents, two hundred specialists</h2>
+  <p class="lede">Instead of a token-burning swarm, eight focused agents run as a graph (LangGraph when installed, a built-in runner otherwise). They load only the 3–5 specialist playbooks that matter for your topic, from a library of __COUNT_SPECIALISTS__.</p>
+  <div class="flow" role="list">
+    <span role="listitem"><b>1</b> Understand</span>→<span role="listitem"><b>2</b> Scout</span>→<span role="listitem"><b>3</b> Skeptic</span>→<span role="listitem"><b>4</b> Novelty</span>→<span role="listitem"><b>5</b> Architect</span>→<span role="listitem"><b>6</b> Pitch</span>→<span role="listitem"><b>7</b> Judge</span>↺<span role="listitem"><b>8</b> Coach</span>
+  </div>
+  <div class="grid">
+    <div class="card"><span class="num">02 · Scout</span><h3>Research with receipts</h3><p>arXiv, OpenAlex, Semantic Scholar, GitHub, Hacker News and past Devpost projects. No API keys. Every source gets a credibility score and plain reasons to trust it, or not.</p></div>
+    <div class="card"><span class="num">03 · Skeptic</span><h3>The backstab check</h3><p>__COUNT_REALITY__ real-world constraints: partial adoption, rule-breaking, gamed rewards, patchy networks, DPDP law, incumbents. Each comes with what to design instead.</p></div>
+    <div class="card"><span class="num">04 · Novelty</span><h3>An angle competitors miss</h3><p>Shifts the idea to the authority side, to passive data, to closing the loop, to voice-first. Each angle is checked against what already exists.</p></div>
+    <div class="card"><span class="num">05 · Architect</span><h3>A plan that fits the clock</h3><p>Must / Should / Could, free-tier stack, risks with plan B, and an hour-by-hour timeline the hackathon clock tracks for you.</p></div>
+    <div class="card"><span class="num">06–07 · Pitch + Judge</span><h3>Emotion, then scrutiny</h3><p>A 3-minute story around one real person, then a strict panel score. Weak plans go back for another round before you ever see them.</p></div>
+    <div class="card"><span class="num">08 · Coach</span><h3>Knows your project</h3><p>A second brain indexes your code, notes and past research. Answers come with <b>Show me</b> buttons that open the file and point an arrow at the line.</p></div>
+  </div>
+</section>
+
+<section id="features">
+  <h2>Everything a hackathon needs, in one place</h2>
+  <div class="grid">
+    <div class="card"><h3>Prompt Pro</h3><p>Rough idea → a professional prompt for any AI coding tool, grounded in your real files and lines.</p></div>
+    <div class="card"><h3>Token-light second brain</h3><p>BM25 retrieval in small chunks under a budget, plus your graphify knowledge graph if you have one. It never dumps your repo.</p></div>
+    <div class="card"><h3>Review before you deploy</h3><p>Runs the CodeRabbit CLI (free plan, free for open source) plus a built-in scanner for secrets, injection, XSS and unsafe config.</p></div>
+    <div class="card"><h3>Floating mascot</h3><p>A small bird, owl or cat that sits anywhere on your screen, shows the hackathon clock, and opens chat, research and voice on click.</p></div>
+    <div class="card"><h3>Bring your own brain</h3><p>Claude Code on your Pro plan, Ollama, any OpenAI-compatible key (Groq, OpenRouter, Gemini…) or offline mode. Keys stay in your env vars.</p></div>
+    <div class="card"><h3>You approve every edit</h3><p>Wren writes proposals, not files. You see a diff in VS Code and press Apply. Permissions are asked once and stored in plain JSON.</p></div>
+  </div>
+</section>
+
+<section id="install">
+  <h2>Install</h2>
+  <p>Python 3.10+. No other dependencies.</p>
+<pre><code>git clone https://github.com/Nikhil-r-projects/wren
+cd wren
+pip install -e .
+wren init          # pick a brain, grant permissions
+wren doctor        # see exactly what works</code></pre>
+  <p>Then, in any project:</p>
+<pre><code>wren research "Reduce traffic signal violations in Bengaluru" --hours 24
+wren hack start 24          # hackathon clock (status bar + mascot)
+wren ask where is the login handled
+wren prompt add a leaderboard of top reporters --copy
+wren review                 # CodeRabbit + built-in scanner
+wren mascot                 # the floating bird
+wren install-vscode         # the VS Code extension</code></pre>
+</section>
+
+<section id="why">
+  <h2>Built not to die after one hackathon</h2>
+  <p class="lede">Most hackathon co-pilots are built during a hackathon and abandoned at judging. Here is how Wren avoids each reason tools die.</p>
+  <table>
+    <thead><tr><th>Why tools die</th><th>What Wren does</th></tr></thead>
+    <tbody>
+      <tr><td>A paid API or hosted server disappears</td><td>Runs fully locally. Free brains, or offline mode.</td></tr>
+      <tr><td>You re-explain your project every time</td><td>Second brain + graphify, fed in small chunks.</td></tr>
+      <tr><td>You have to leave your editor</td><td>VS Code panel, CLI, floating mascot.</td></tr>
+      <tr><td>Heavy dependencies rot</td><td>Standard-library Python. Plain-JS extension with no build step.</td></tr>
+      <tr><td>It fails silently</td><td><code>wren doctor</code> tells you what works and what doesn't.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="faq">
+  <h2>FAQ</h2>
+  <details><summary>Is it really free?</summary><p>Yes. Wren is MIT-licensed and uses free sources and free brains. If you use Claude Code it runs on your existing plan; Ollama runs models on your own machine.</p></details>
+  <details><summary>Does it send my code anywhere?</summary><p>Only small, relevant chunks go to the AI brain you chose, and only if you granted <code>send_to_ai</code>. In offline or Ollama mode, nothing leaves your machine.</p></details>
+  <details><summary>Will it edit my files?</summary><p>Never directly. It writes proposals to <code>.wren/proposals</code>; VS Code shows the diff and you press Apply.</p></details>
+  <details><summary>What does “credibility score” mean?</summary><p>A 0–100 score from citations, peer review, recency, stars, maintenance and license, with written reasons and caveats. It tells you which sources to lean on in your pitch.</p></details>
+  <details><summary>Can I add my own specialists or reality rules?</summary><p>Yes. They're plain text files in <code>wren/data/</code>. Add a block and it's routed automatically.</p></details>
+  <details><summary>Does the mascot work on Windows and macOS?</summary><p>Yes, with transparent background on both. On Linux it shows with a dark square because most window managers can't do transparency for Tk.</p></details>
+</section>
+</main>
+__FOOTER__
+</body>
+</html>

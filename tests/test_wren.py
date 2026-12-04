@@ -1,0 +1,452 @@
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TMP_HOME = tempfile.mkdtemp(prefix="wrenhome-")
+os.environ["WREN_HOME"] = TMP_HOME
+
+from wren import config, credibility, hack, library, review, sources  # noqa: E402
+from wren.agents import Ctx  # noqa: E402
+from wren.brain import Brain, est_tokens, tokenize  # noqa: E402
+from wren.llm import Offline, Provider  # noqa: E402
+from wren.mascot_model import pose, render_shapes, shade, svg  # noqa: E402
+from wren.orchestrator import MiniGraph, run_research  # noqa: E402
+from wren import report  # noqa: E402
+
+ARXIV_XML = """<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2401.1</id>
+<published>2024-01-02T00:00:00Z</published><title>Red light violation detection with YOLO</title>
+<summary>We detect vehicles crossing on red.</summary></entry></feed>"""
+OPENALEX = {"results": [{"display_name": "Traffic enforcement and compliance", "doi": "https://doi.org/x",
+                         "publication_year": 2021, "cited_by_count": 340, "type": "article",
+                         "primary_location": {"source": {"display_name": "Transport Policy"}},
+                         "abstract_inverted_index": {"Cameras": [0], "reduce": [1], "violations": [2]}}]}
+GITHUB = {"items": [{"full_name": "a/signal-violation", "html_url": "https://github.com/a/signal-violation",
+                     "description": "detect red light jumping", "stargazers_count": 1200,
+                     "pushed_at": time.strftime("%Y-%m-%dT00:00:00Z"), "archived": False,
+                     "license": {"spdx_id": "MIT"}, "open_issues_count": 3},
+                    {"full_name": "b/old", "html_url": "https://github.com/b/old", "description": "old",
+                     "stargazers_count": 5, "pushed_at": "2015-01-01T00:00:00Z", "archived": True, "license": None}]}
+HN = {"hits": [{"objectID": "1", "title": "Ask HN: why don't people follow traffic rules", "points": 120,
+                "num_comments": 80, "created_at": "2023-05-01T00:00:00Z", "url": "https://x"}]}
+
+
+def fake_fetch(url, **kw):
+    if "arxiv" in url:
+        return ARXIV_XML
+    if "openalex" in url:
+        return json.dumps(OPENALEX)
+    if "github" in url:
+        return json.dumps(GITHUB)
+    if "algolia" in url:
+        return json.dumps(HN)
+    raise OSError("network down")
+
+
+def grant_all():
+    cfg = config.load()
+    for p in config.PERMISSIONS:
+        cfg["permissions"][p] = True
+    cfg["provider"] = "offline"
+    cfg["initialized"] = True
+    config.save(cfg)
+    return cfg
+
+
+def make_project() -> Path:
+    d = Path(tempfile.mkdtemp(prefix="proj-"))
+    (d / ".git").mkdir()
+    (d / "app").mkdir()
+    (d / "app" / "auth.py").write_text(
+        "import hashlib\n\n\ndef login_user(email, password):\n    \"\"\"Check the user's password.\"\"\"\n"
+        "    return verify_password(email, password)\n\n\nclass SessionStore:\n    pass\n")
+    (d / "web").mkdir()
+    (d / "web" / "leaderboard.js").write_text(
+        "export function renderLeaderboard(rows) {\n  const el = document.getElementById('lb');\n"
+        "  el.textContent = rows.map(r => r.name).join(', ');\n}\n")
+    (d / "README.md").write_text("# Pothole Patrol\nCitizens report potholes; the ward office fixes them.\n")
+    (d / "node_modules").mkdir()
+    (d / "node_modules" / "junk.js").write_text("function shouldNotIndex(){}")
+    return d
+
+
+class Config(unittest.TestCase):
+    def test_clamp_and_set(self):
+        self.assertEqual(config.clamp_size(10), 48)
+        self.assertEqual(config.clamp_size(999), 160)
+        self.assertEqual(config.clamp_size("x"), 96)
+        cfg = config.set_value(config.load(), "mascot.size", "500")
+        self.assertEqual(cfg["mascot"]["size"], 160)
+
+    def test_import_whitelist(self):
+        base = config.load()
+        base["permissions"]["run_coderabbit"] = False
+        cfg = config.import_site_config(base, {
+            "mascot": {"character": "owl", "size": 20, "accent": "#123456", "corner": "top-left"},
+            "provider": "rm -rf /", "specialists": ["traffic"] * 30, "permissions": {"run_coderabbit": True}})
+        self.assertEqual(cfg["mascot"]["character"], "owl")
+        self.assertEqual(cfg["mascot"]["size"], 48)
+        self.assertNotEqual(cfg["provider"], "rm -rf /")
+        self.assertEqual(len(cfg["pinned_specialists"]), 20)
+        self.assertFalse(cfg["permissions"]["run_coderabbit"])  # site config can't grant permissions
+
+    def test_permissions(self):
+        cfg = config.load()
+        cfg["permissions"]["web_research"] = False
+        with self.assertRaises(config.PermissionDenied):
+            config.require(cfg, "web_research")
+
+    def test_no_key_saved(self):
+        cfg = config.load()
+        cfg["api_key"] = "sk-secret"
+        config.save(cfg)
+        self.assertNotIn("sk-secret", config.config_path().read_text())
+
+
+class Library(unittest.TestCase):
+    def test_counts_and_unique(self):
+        ids = [p["id"] for p in library.playbooks()]
+        self.assertGreaterEqual(len(ids), 200)
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertGreaterEqual(len(library.realities()), 40)
+        self.assertTrue(all(r["reality"] and r["design"] for r in library.realities()))
+
+    def test_routing(self):
+        r = library.route("reduce traffic signal violations with cctv", k=3)
+        self.assertEqual(r[0]["id"], "traffic")
+        ids = [x["id"] for x in library.relevant_realities("traffic signal app for drivers")]
+        self.assertIn("rules-ignored", ids)
+        self.assertIn("partial-adoption", ids)
+        self.assertEqual(library.route("zzzz qqqq"), [])
+
+    def test_pinned(self):
+        r = library.route("zzzz", pinned=["pitch-story"])
+        self.assertEqual([x["id"] for x in r], ["pitch-story"])
+
+
+class Sources(unittest.TestCase):
+    def test_parsers(self):
+        self.assertEqual(sources.arxiv("x", fetch=fake_fetch)[0]["year"], 2024)
+        oa = sources.openalex("x", fetch=fake_fetch)[0]
+        self.assertEqual(oa["summary"], "Cameras reduce violations")
+        self.assertTrue(oa["signals"]["peer_reviewed"])
+        self.assertEqual(len(sources.github("x", fetch=fake_fetch)), 2)
+
+    def test_dead_source_isolated(self):
+        res, errs = sources.search_all("x", fetch=fake_fetch)
+        self.assertGreaterEqual(len(res), 4)
+        self.assertTrue(any("semantic_scholar" in e for e in errs))
+
+    def test_credibility(self):
+        ranked = credibility.rank(sources.github("x", fetch=fake_fetch) + sources.openalex("x", fetch=fake_fetch))
+        by = {s["title"]: s for s in ranked}
+        self.assertGreater(by["a/signal-violation"]["credibility"], by["b/old"]["credibility"])
+        self.assertIn("archived — abandoned", by["b/old"]["caveats"])
+        self.assertEqual(by["Traffic enforcement and compliance"]["tier"], "strong")
+
+
+class BrainTests(unittest.TestCase):
+    def setUp(self):
+        grant_all()
+        self.proj = make_project()
+        self.b = Brain(self.proj)
+
+    def tearDown(self):
+        shutil.rmtree(self.proj, ignore_errors=True)
+
+    def test_index_search_symbols(self):
+        st = self.b.build()
+        self.assertEqual(st["files"], 3)  # node_modules skipped
+        self.assertEqual(self.b.find_symbol("login_user")[0]["line"], 4)
+        self.assertEqual(self.b.find_symbol("renderLeaderboard")[0]["file"], "web/leaderboard.js")
+        hits = self.b.search("where is the password login")
+        self.assertEqual(hits[0]["file"], "app/auth.py")
+
+    def test_incremental(self):
+        self.b.build()
+        st = Brain(self.proj).build()
+        self.assertEqual(st["reused"], 3)
+
+    def test_context_budget(self):
+        (self.proj / "big.py").write_text("\n".join(f"def login_helper_{i}(): return 'login {i}'" for i in range(800)))
+        ctx, refs = self.b.context("login", budget_tokens=300)
+        self.assertLessEqual(est_tokens(ctx), 380)
+        self.assertTrue(refs)
+
+    def test_graphify(self):
+        g = self.proj / "graphify-out"
+        g.mkdir()
+        (g / "GRAPH_REPORT.md").write_text("# God nodes\n- login_user")
+        (g / "graph.json").write_text(json.dumps({"nodes": [
+            {"id": "n1", "label": "login_user", "source_file": "app/auth.py", "source_location": 4},
+            {"id": "n2", "label": "SessionStore", "source_file": "app/auth.py"}],
+            "links": [{"source": "n1", "target": "n2", "relation": "uses", "confidence": "EXTRACTED"}]}))
+        ctx, _ = self.b.context("login_user session", 1500)
+        self.assertIn("login_user —uses→ SessionStore", ctx)
+        self.assertIn("God nodes", ctx)
+
+    def test_remember(self):
+        self.b.remember("Judges at this event care about offline mode", "judging note")
+        hits = Brain(self.proj).search("what do judges care about offline")
+        self.assertEqual(hits[0]["kind"], "note")
+
+    def test_tokenize_camel(self):
+        self.assertIn("leaderboard", tokenize("renderLeaderboard"))
+
+
+class FakeLLM(Provider):
+    """Scores low the first time, high the second time, to exercise the judge loop."""
+    name = "fake"
+
+    def __init__(self):
+        self.judge_calls = 0
+        self.prompts = []
+
+    def complete(self, prompt, system=""):
+        self.prompts.append(prompt)
+        if "Score 1-10" in prompt:
+            self.judge_calls += 1
+            v = 5 if self.judge_calls == 1 else 8
+            return "\n".join(f"{k}: {v}" for k in ("innovation", "impact", "feasibility", "technical",
+                                                   "real_world_survival", "story")) + "\nWEAKEST: story is generic"
+        if "SEARCH:" in prompt:
+            return "Riders and police both lose.\nSEARCH: red light violation; traffic enforcement india"
+        return "ok: " + prompt[:40]
+
+
+class Orchestration(unittest.TestCase):
+    def setUp(self):
+        self.cfg = grant_all()
+        self.proj = make_project()
+        os.chdir(self.proj)
+
+    def tearDown(self):
+        os.chdir(ROOT)
+        shutil.rmtree(self.proj, ignore_errors=True)
+
+    def test_minigraph_loop(self):
+        g = MiniGraph()
+        g.add_node("a", lambda s: {"n": s.get("n", 0) + 1})
+        g.set_entry_point("a")
+        g.add_conditional_edges("a", lambda s: "again" if s["n"] < 3 else "stop", {"again": "a", "stop": "__end__"})
+        self.assertEqual(g.compile().invoke({})["n"], 3)
+
+    def test_offline_research_report(self):
+        st = run_research("Reduce traffic signal violations in Bengaluru", Ctx(Offline(), self.cfg, fetch=fake_fetch), 24, 3)
+        self.assertEqual(st["engine"] in ("builtin", "langgraph"), True)
+        self.assertIn("rules-ignored", st["realities"])
+        self.assertIn("authority", st["novelty"])
+        self.assertTrue(st["sources"])
+        md = report.render(st)
+        for h in ("Judge scorecard", "real world", "Build plan", "Pitch", "Sources and why they hold up"):
+            self.assertIn(h, md)
+        p = report.save(st, self.proj)
+        self.assertTrue(p.exists())
+
+    def test_ai_research_loops_once(self):
+        llm = FakeLLM()
+        st = run_research("traffic violations", Ctx(llm, self.cfg, fetch=fake_fetch), 24, 4, prefer="builtin")
+        self.assertEqual(llm.judge_calls, 2)
+        self.assertEqual(st["loops"], 1)
+        self.assertEqual(st["score_avg"], 8.0)
+        self.assertEqual(st["queries"], ["red light violation", "traffic enforcement india"])
+        novelty_prompts = [p for p in llm.prompts if "Propose 3 distinct angles" in p]
+        self.assertIn("story is generic", novelty_prompts[-1])  # judge feedback fed back
+
+    def test_web_permission_respected(self):
+        cfg = dict(self.cfg, permissions={**self.cfg["permissions"], "web_research": False})
+        st = run_research("x y z", Ctx(Offline(), cfg, fetch=fake_fetch))
+        self.assertEqual(st["sources"], [])
+
+
+class PromptReviewHack(unittest.TestCase):
+    def setUp(self):
+        self.cfg = grant_all()
+        self.proj = make_project()
+
+    def tearDown(self):
+        shutil.rmtree(self.proj, ignore_errors=True)
+
+    def test_prompt_pro(self):
+        from wren.promptpro import enhance
+        r = enhance("add rate limiting to login_user", Brain(self.proj), Ctx(Offline(), self.cfg))
+        self.assertIn("app/auth.py", r["prompt"])
+        self.assertIn("## Acceptance criteria", r["prompt"])
+
+    def test_review(self):
+        (self.proj / "app" / "cfg.py").write_text(
+            'AWS = "AKIA' + "ABCDEFGHIJKLMNOP" + '"\nimport subprocess\nsubprocess.run(cmd, shell=True)\n'
+            'x = "AKIA' + 'ABCDEFGHIJKLMNOQ"  # wren:ignore\n')
+        (self.proj / ".env").write_text("KEY=1")
+        f = review.builtin_scan(self.proj)
+        titles = [x["title"] for x in f]
+        self.assertIn("AWS access key", titles)
+        self.assertIn("Shell command with shell=True", titles)
+        self.assertIn(".env exists but is not in .gitignore", titles)
+        self.assertEqual(sum(1 for x in f if x["title"] == "AWS access key"), 1)
+        self.assertEqual(f[0]["severity"], "critical")
+
+    def test_wren_source_is_clean(self):
+        self.assertEqual([x for x in review.builtin_scan(ROOT) if x["severity"] in ("critical", "high")], [])
+
+    def test_hack_clock(self):
+        hack.start(24, "mobility", self.proj, now=1000.0)
+        s = hack.status(self.proj, now=1000.0 + 3 * 3600)
+        self.assertEqual(s["left"], "21h 00m")
+        self.assertIn("Core demo path", s["milestone"])
+        self.assertTrue(hack.status(self.proj, now=1000.0 + 25 * 3600)["over"])
+        self.assertTrue(hack.stop(self.proj))
+
+
+class Mascot(unittest.TestCase):
+    def test_render_and_blink(self):
+        open_eyes = render_shapes("wren", "#F2A541", 96, pose(1.0))
+        blink = render_shapes("wren", "#F2A541", 96, pose(4.2 * 3 + 0.05))
+        self.assertEqual(len(open_eyes), len(blink))
+        h = lambda shapes: [s["bbox"][3] - s["bbox"][1] for s in shapes if s["kind"] == "oval"]  # noqa: E731
+        self.assertLess(min(h(blink)), min(h(open_eyes)))
+        big = render_shapes("owl", "#F2A541", 160, pose(0))
+        self.assertTrue(all(v <= 165 for s in big for v in s.get("bbox", s.get("points", []))))
+
+    def test_svg_and_shade(self):
+        for n in ("wren", "owl", "cat", "unknown"):
+            ET.fromstring(svg(n))
+        self.assertEqual(shade("#ffffff", 0.5), "#7f7f7f")
+
+
+class ServerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        grant_all()
+        cls.proj = make_project()
+        from wren.server import serve
+        cls.srv = serve(cls.proj, port=0, quiet=True)
+        cls.port = cls.srv.server_address[1]
+        cls.token = config.token()
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        shutil.rmtree(cls.proj, ignore_errors=True)
+
+    def req(self, method, path, body=None, token=True):
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method,
+                                   data=json.dumps(body).encode() if body is not None else None,
+                                   headers={"Content-Type": "application/json",
+                                            **({"X-Wren-Token": self.token} if token else {})})
+        try:
+            with urllib.request.urlopen(r, timeout=30) as resp:
+                raw = resp.read()
+                return resp.status, (json.loads(raw) if raw and resp.headers.get_content_type() == "application/json" else raw)
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_auth(self):
+        self.assertEqual(self.req("GET", "/health", token=False)[0], 200)
+        self.assertEqual(self.req("POST", "/ask", {"question": "x"}, token=False)[0], 401)
+
+    def test_dns_rebinding_blocked(self):
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}/health", headers={"Host": "evil.example.com"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(r, timeout=5)
+        self.assertEqual(e.exception.code, 403)
+
+    def test_ask_offline_refs(self):
+        code, r = self.req("POST", "/ask", {"question": "where is login_user"})
+        self.assertEqual(code, 200)
+        self.assertEqual(r["refs"][0]["file"], "app/auth.py")
+        self.assertEqual(r["brain"], "offline")
+
+    def test_reveal_roundtrip(self):
+        while self.req("GET", "/reveal/next?wait=0.1")[0] == 200:  # drain earlier reveals
+            pass
+        self.req("POST", "/reveal", {"file": "app/auth.py", "line": 4, "note": "here"})
+        code, item = self.req("GET", "/reveal/next?wait=2")
+        self.assertEqual((code, item["line"]), (200, 4))
+        self.assertEqual(self.req("GET", "/reveal/next?wait=0.2")[0], 204)
+
+    def test_research_job(self):
+        from wren import sources as s
+        orig = s.Fetch
+        s.Fetch = fake_fetch
+        try:
+            code, r = self.req("POST", "/research", {"topic": "pothole reporting", "hours": 12})
+            self.assertEqual(code, 202)
+            for _ in range(100):
+                _, j = self.req("GET", f"/jobs/{r['job']}")
+                if j["status"] != "running":
+                    break
+                time.sleep(0.1)
+            self.assertEqual(j["status"], "done", j.get("error"))
+            self.assertTrue(Path(j["report"]).exists())
+        finally:
+            s.Fetch = orig
+
+    def test_propose_safety(self):
+        code, _ = self.req("POST", "/propose", {"file": "../../etc/passwd", "new_text": "x"})
+        self.assertEqual(code, 400)
+        code, meta = self.req("POST", "/propose", {"file": "app/auth.py", "new_text": "# new", "reason": "tidy"})
+        self.assertEqual(code, 200)
+        self.assertEqual((self.proj / "app" / "auth.py").read_text().startswith("import hashlib"), True)  # untouched
+
+    def test_permission_403(self):
+        eng = self.srv.engine
+        eng.cfg["permissions"]["read_project"] = False
+        eng.brains.clear()
+        try:
+            code, r = self.req("POST", "/ask", {"question": "x"})
+            self.assertEqual((code, r["permission"]), (403, "read_project"))
+        finally:
+            eng.cfg["permissions"]["read_project"] = True
+
+    def test_hud_and_status(self):
+        code, html = self.req("GET", f"/hud?token={self.token}")
+        self.assertEqual(code, 200)
+        self.assertIn(self.token.encode(), html)
+        code, s = self.req("GET", "/status")
+        self.assertEqual(s["project"]["name"], self.proj.name)
+
+
+class Packaging(unittest.TestCase):
+    def test_vsix(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bv", ROOT / "tools" / "build_vsix.py")
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        z = zipfile.ZipFile(m.build())
+        names = z.namelist()
+        self.assertIn("extension.vsixmanifest", names)
+        self.assertIn("extension/extension.js", names)
+        ET.fromstring(z.read("extension.vsixmanifest"))
+
+    def test_site_in_sync(self):
+        html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("__MASCOTS__", html)
+        data = json.loads((ROOT / "wren" / "data" / "mascots.json").read_text())
+        self.assertIn(json.dumps(data), html, "run: python tools/build_site.py")
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_extension_smoke(self):
+        r = subprocess.run(["node", str(ROOT / "tests" / "ext_smoke.js")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_cli_help(self):
+        from wren.cli import main
+        with self.assertRaises(SystemExit) as e:
+            main(["--version"])
+        self.assertEqual(e.exception.code, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
