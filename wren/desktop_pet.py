@@ -206,6 +206,9 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
     menu.add_cascade(label="🐾  Let's play", menu=play)
 
     def open_menu(x, y):
+        state["menus_opened"] = state.get("menus_opened", 0) + 1
+        if script:  # scripted/CI run: a native popup is modal on Windows and would freeze the loop
+            return
         try:
             menu.tk_popup(int(x), int(y) - 10)
         finally:
@@ -314,7 +317,7 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
     # Free every Tk image here, on the main thread. If they are garbage-collected later from a worker thread
     # (e.g. deep research's thread pool), Tcl on Windows aborts the whole process.
     import gc
-    result = {"errors": errors, "hearts": pet.hearts, "state": pet.state}
+    result = {"errors": errors, "hearts": pet.hearts, "state": pet.state, "menus_opened": state.get("menus_opened", 0)}
     cache.clear()
     sheet = None  # noqa: F841 — drop the last reference to the sprite sheet image
     gc.collect()
