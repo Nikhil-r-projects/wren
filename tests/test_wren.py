@@ -406,6 +406,8 @@ class MoodTests(unittest.TestCase):
                 return {"hack": {"left": "1h 00m", "left_seconds": 3000, "milestone": "m"}, "events": []}
 
         mascot.run(quit_after_ms=2500, client=FakeClient())
+        import gc
+        gc.collect()
 
 
 class ServerTests(unittest.TestCase):
@@ -668,6 +670,8 @@ class ByteTests(unittest.TestCase):
                 pet.hearts += 1
 
         res = desktop_pet.run(quit_after_ms=4000, client=FakeClient(), script=script)
+        import gc
+        gc.collect()  # finalise Tk objects on the main thread, before any later test starts worker threads
         self.assertEqual(res["errors"], [])
         self.assertGreater(steps["n"], 60, "the animation loop barely ran")
 

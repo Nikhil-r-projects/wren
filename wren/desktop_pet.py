@@ -311,4 +311,11 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
     if quit_after_ms:
         root.after(quit_after_ms, quit_all)
     root.mainloop()
-    return {"errors": errors, "hearts": pet.hearts, "state": pet.state}
+    # Free every Tk image here, on the main thread. If they are garbage-collected later from a worker thread
+    # (e.g. deep research's thread pool), Tcl on Windows aborts the whole process.
+    import gc
+    result = {"errors": errors, "hearts": pet.hearts, "state": pet.state}
+    cache.clear()
+    sheet = None  # noqa: F841 — drop the last reference to the sprite sheet image
+    gc.collect()
+    return result

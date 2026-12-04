@@ -472,6 +472,10 @@ def gather(topic: str, fetch=None, queries: list[str] | None = None, paper_targe
         except Exception as e:  # noqa: BLE001
             return name, [], str(e)[:140]
 
+    # Collect garbage on the calling thread first: leftover GUI objects (Tk images from the desktop cat) must
+    # never be finalised inside a worker thread — Tcl on Windows aborts the process if they are.
+    import gc
+    gc.collect()
     # throttled hosts serialise themselves, so many workers mostly overlap different hosts
     with ThreadPoolExecutor(max_workers=max(workers, 12)) as ex:
         futs = [ex.submit(run, j) for j in jobs]
