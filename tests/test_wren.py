@@ -694,7 +694,9 @@ class Packaging(unittest.TestCase):
         story = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("__CAT__", story)
         self.assertIn('"animations"', story)
-        for scene in ("s-wake", "s-menu", "s-research", "s-decide", "s-pounce", "s-team", "s-debt", "s-setup", "install"):
+        self.assertIn("webgl2", story)              # the 3D voxel Mishti
+        self.assertIn("fallback(", story)           # and a 2D fallback when WebGL is missing
+        for scene in ("wake", "hour", "features", "pounce", "team", "atelier", "spec", "install"):
             self.assertIn(f'id="{scene}"', story)
         data = json.loads((ROOT / "wren" / "data" / "mascots.json").read_text())
         self.assertIn(json.dumps(data), html, "run: python tools/build_site.py")
