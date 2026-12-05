@@ -333,6 +333,15 @@ function activate(ctx) {
     const pick = await vscode.window.showQuickPick(items, { placeHolder: "Integration risks — pick one to jump to it", matchOnDetail: true });
     if (pick && pick.f.file) showMe(pick.f.file, pick.f.line || 1, pick.f.title);
   });
+  reg("wren.debt", async () => {
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "DebtSight is scanning the repo…" },
+      () => call("POST", "/debt", {}));
+    const items = (r.issues || []).map((i) => ({ label: `${i.severity.toUpperCase()} ${i.id} ${i.type.replace(/_/g, " ")}`,
+      description: `${i.file}:${i.line}`, detail: i.details, i }));
+    const s = r.summary;
+    const pick = await vscode.window.showQuickPick(items, { placeHolder: `Grade ${s.grade} · debt ${s.debt_score}/100 · security ${s.security_score} · ${s.issues} items — pick one to jump`, matchOnDetail: true });
+    if (pick && pick.i.file && pick.i.file !== ".") showMe(pick.i.file, pick.i.line || 1, pick.i.details);
+  });
   reg("wren.teamFeature", async () => {
     const d = await vscode.window.showInputBox({ prompt: "What do you need from another teammate's module?", placeHolder: "add comments on reports" });
     if (!d) return;

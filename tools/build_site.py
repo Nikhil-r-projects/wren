@@ -27,8 +27,8 @@ HEADER = """<a class="skip" href="#main">Skip to content</a>
   <a class="logo" href="index.html" aria-label="Wren home">__LOGO__<span>Wren</span></a>
   <button class="icon-btn" id="menuBtn" aria-expanded="false" aria-controls="nav">☰ Menu</button>
   <nav class="links" id="nav" aria-label="Main">
-    <a href="index.html#how">How it works</a><a href="index.html#features">Features</a><a href="index.html#install">Install</a>
-    <a href="index.html#faq">FAQ</a><a href="play.html">Play with Mishti</a><a href="customize.html">Customize</a>
+    <a href="index.html">Story</a><a href="features.html#how">How it works</a><a href="features.html#features">Features</a><a href="features.html#install">Install</a>
+    <a href="features.html#faq">FAQ</a><a href="play.html">Play with Mishti</a><a href="customize.html">Customize</a>
     <a href="https://github.com/Nikhil-r-projects/wren">GitHub</a>
     <div class="search" role="search"><input id="q" type="search" placeholder="Search…" aria-label="Search the site"><div class="results" id="results"></div></div>
     <button class="icon-btn" id="themeBtn" type="button">☾ Dark</button>
@@ -86,8 +86,10 @@ def build():
                 text = text.replace(k, v)
         return text
 
-    for name in ("index.html", "customize.html", "play.html"):
+    for name in ("features.html", "customize.html", "play.html"):
         (OUT / name).write_text(fill((SRC / name).read_text(encoding="utf-8")), encoding="utf-8")
+    # the scroll story is the homepage
+    (OUT / "index.html").write_text(fill((SRC / "story.html").read_text(encoding="utf-8")), encoding="utf-8")
     (OUT / "404.html").write_text(fill(NOT_FOUND), encoding="utf-8")
     (OUT / ".nojekyll").write_text("")
     return OUT

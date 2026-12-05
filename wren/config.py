@@ -26,6 +26,7 @@ DEFAULTS = {
     "research": {"depth": "deep", "paper_target": 100, "other_target": 50, "rubric": "hackathon",
                  "openalex_key": ""},  # free key from openalex.org (email only) raises the daily budget 10x
     "team": {"name": "", "me": ""},
+    "debt": {"hourly_rate": 50, "currency": "USD", "check_vulns": True},
     "permissions": {k: False for k in PERMISSIONS},
     "initialized": False,
     "terms_accepted": "",

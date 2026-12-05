@@ -227,9 +227,29 @@ def make_handler(engine: Engine, token: str):
                     return self._send(202, {"job": engine.start_research(b["topic"], int(b.get("hours", 24)), int(b.get("team", 4)), p)})
                 if u.path == "/decide":
                     return self._send(200, engine.decide(b["ideas"], b.get("topic") or b["ideas"], p))
+                if u.path == "/debt":
+                    from wren import debtsight
+                    config.require(engine.cfg, "read_project")
+                    root = p or engine.default_project
+                    dc = engine.cfg.get("debt", {})
+                    r = debtsight.scan(root, check_vulns=dc.get("check_vulns", True) and config.allowed(engine.cfg, "web_research"),
+                                       hourly_rate=float(dc.get("hourly_rate", 50)), currency=dc.get("currency", "USD"))
+                    paths = debtsight.write_outputs(root, r)
+                    engine.log("done", f"debt grade {r['summary']['grade']}")
+                    return self._send(200, {"markdown": debtsight.markdown(r), "summary": r["summary"],
+                                            "issues": r["issues"][:200], "html": paths["html"]})
                 if u.path == "/team/check":
+                    from wren import scaffold_link as sl
                     from wren import team
-                    return self._send(200, team.check(p or engine.default_project))
+                    res = team.check(p or engine.default_project)
+                    root = team.root(p or engine.default_project)
+                    if sl.read_binding(root):  # add the live team picture from the Scaffold engine
+                        try:
+                            res["scaffold"] = sl.pull(sl.Client.from_root(root))["markdown"]
+                            res["markdown"] = res["scaffold"] + "\n\n" + res["markdown"]
+                        except sl.ScaffoldError as e:
+                            res["markdown"] += f"\n\n_Scaffold engine not reachable: {e}_"
+                    return self._send(200, res)
                 if u.path == "/prompt":
                     return self._send(200, engine.prompt(b["description"], p))
                 if u.path == "/review":

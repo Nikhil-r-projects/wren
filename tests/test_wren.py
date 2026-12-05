@@ -689,8 +689,13 @@ class Packaging(unittest.TestCase):
         ET.fromstring(z.read("extension.vsixmanifest"))
 
     def test_site_in_sync(self):
-        html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+        html = (ROOT / "site" / "features.html").read_text(encoding="utf-8")
         self.assertNotIn("__MASCOTS__", html)
+        story = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("__CAT__", story)
+        self.assertIn('"animations"', story)
+        for scene in ("s-wake", "s-menu", "s-research", "s-decide", "s-pounce", "s-team", "s-debt", "s-setup", "install"):
+            self.assertIn(f'id="{scene}"', story)
         data = json.loads((ROOT / "wren" / "data" / "mascots.json").read_text())
         self.assertIn(json.dumps(data), html, "run: python tools/build_site.py")
 
@@ -923,6 +928,223 @@ class MCPv4(unittest.TestCase):
         self.assertTrue({"wren_deep_research", "wren_decide", "team_context", "team_check", "team_feature", "team_announce"} <= names)
         for t in mcp.TOOLS:
             self.assertTrue(hasattr(mcp.Server, t["name"]), t["name"])
+
+
+# ---------------------------------------------------------------- v0.5: DebtSight + Scaffold bridge
+from wren import debtsight, scaffold_link  # noqa: E402
+
+
+class DebtSight(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        w = lambda rel, t: ((self.d / rel).parent.mkdir(parents=True, exist_ok=True), (self.d / rel).write_text(t, encoding="utf-8"))
+        deep_py = "def handle(a, b, c, d, e, f):\n" + "".join("    " * (k + 1) + f"if a > {k}:\n" for k in range(6)) + "    " * 7 + "return 1\n"
+        long_js = "function big(x) {\n" + "".join(f"  let v{k} = x + {k};\n" for k in range(70)) + "  return x;\n}\n"
+        dup = "".join(f"total_{k} = compute_value(items, factor={k}) * rate\n" for k in range(8))
+        w("app/core.py", deep_py + "\nimport pickle\ndef load(b):\n    return pickle.loads(b)\n"
+          "API_KEY = \"sk-proj-abcdefghijklmnopqrstuvwx1234\"\n" + dup)
+        w("app/other.py", dup + "\n# TODO: remove this hack\n")
+        w("web/util.js", long_js + "const ok = /x/.exec(s);\nconst q = \"SELECT * FROM users WHERE id=\" + id;\n"
+          "fetch(\"http://api.example.org/x\")\n")
+        w("web/package.json", json.dumps({"dependencies": {"lodash": "4.17.15", "left-pad": "*"}}))
+        w("requirements.txt", "requests==2.19.0\nflask\n")
+        self.calls = []
+
+        def fake_osv(url, body, timeout=20):
+            self.calls.append(body)
+            res = []
+            for q in body["queries"]:
+                bad = q["package"]["name"] in ("lodash", "requests")
+                res.append({"vulns": [{"id": "GHSA-aaaa-bbbb-cccc"}, {"id": "CVE-2020-0001"}]} if bad else {})
+            return {"results": res}
+        self.r = debtsight.scan(self.d, post=fake_osv)
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def kinds(self):
+        return {(i["type"], i["file"]) for i in self.r["issues"]}
+
+    def test_finds_real_problems_with_file_and_line(self):
+        k = self.kinds()
+        for want in [("deep_nesting", "app/core.py"), ("too_many_parameters", "app/core.py"),
+                     ("unsafe_deserialization", "app/core.py"), ("hardcoded_secret", "app/core.py"),
+                     ("long_function", "web/util.js"), ("sql_injection_risk", "web/util.js"),
+                     ("insecure_http", "web/util.js"), ("todo_marker", "app/other.py"), ("no_tests", "."),
+                     ("unpinned_dependency", "web/package.json"), ("duplication", "app/other.py")]:
+            self.assertIn(want, k)
+        sec = next(i for i in self.r["issues"] if i["type"] == "hardcoded_secret")
+        self.assertNotIn("abcdefghijklmnop", sec["details"])        # redacted
+        self.assertNotIn(("unsafe_exec", "web/util.js"), k)         # JS regex .exec() is not Python exec()
+
+    def test_real_advisories_from_osv_not_simulated(self):
+        vul = [i for i in self.r["issues"] if i["type"] == "vulnerable_dependency"]
+        self.assertEqual({v["details"].split()[0] for v in vul}, {"lodash", "requests"})
+        self.assertTrue(all(v["url"].startswith("https://osv.dev/") for v in vul))
+        names = {q["package"]["name"] for q in self.calls[0]["queries"]}
+        self.assertNotIn("flask", names)                            # no version → not queried, never guessed
+
+    def test_offline_says_not_checked(self):
+        def down(*a, **k):
+            raise OSError("offline")
+        r = debtsight.scan(self.d, post=down, history=False)
+        self.assertFalse(r["dependencies"]["osv"]["checked"])
+        self.assertIn("not checked", debtsight.markdown(r))
+        self.assertFalse(any(i["type"] == "vulnerable_dependency" for i in r["issues"]))
+
+    def test_honest_coverage_and_scores(self):
+        t = self.r["tests"]
+        self.assertIsNone(t["measured"])
+        (self.d / "coverage").mkdir()
+        (self.d / "coverage" / "coverage-summary.json").write_text(json.dumps({"total": {"lines": {"pct": 31.5}}}))
+        (self.d / "tests").mkdir()
+        (self.d / "tests" / "test_core.py").write_text("def test_x():\n    assert True\n")
+        r = debtsight.scan(self.d, check_vulns=False, history=False)
+        self.assertEqual(r["tests"]["measured"], 31.5)
+        self.assertTrue(any(i["type"] == "low_coverage" for i in r["issues"]))
+        s = self.r["summary"]
+        self.assertTrue(0 <= s["debt_score"] <= 100 and s["grade"] in "ABCDF")
+        self.assertLess(s["security_score"], 60)
+        self.assertEqual(s["estimated_cost"], round(s["effort_hours"] * 50))
+
+    def test_outputs_trend_gate_ignore(self):
+        paths = debtsight.write_outputs(self.d, self.r)
+        self.assertIn("DebtSight report", Path(paths["html"]).read_text(encoding="utf-8"))
+        sar = json.loads(Path(paths["sarif"]).read_text())
+        self.assertEqual(sar["version"], "2.1.0")
+        self.assertTrue(sar["runs"][0]["results"])
+        r2 = debtsight.scan(self.d, check_vulns=False)
+        self.assertIsNotNone(r2["trend"])
+        self.assertFalse(debtsight.gate(self.r, "high"))
+        self.assertTrue(debtsight.gate(self.r, None))
+        (self.d / ".debtsightignore").write_text("web/*\n")
+        r3 = debtsight.scan(self.d, check_vulns=False, history=False)
+        self.assertFalse(any(i["file"].startswith("web/util") for i in r3["issues"]))
+
+    def test_original_formula_kept(self):
+        self.assertEqual(debtsight.normalize_to_100(0), 0)
+        self.assertEqual(debtsight.normalize_to_100(20), 63)
+
+
+class FakeScaffold:
+    """In-memory engine speaking the frozen Scaffold routes (docs/API_CONTRACTS.md)."""
+    def __init__(self):
+        import http.server
+        import threading
+        self.contracts, self.tasks, self.decisions = [], [], []
+        self.members = [{"id": "11111111-1111-4111-8111-111111111111", "name": "Ravi"}]
+        self.auth = []
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, body):
+                b = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def _body(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                return json.loads(self.rfile.read(n) or b"{}")
+
+            def do_GET(self):
+                outer.auth.append(self.headers.get("Authorization"))
+                if self.headers.get("Authorization") != "Bearer scaffold_test":
+                    return self._send(401, {"detail": "bad token"})
+                p = self.path.split("/")[-1]
+                data = {"contracts": outer.contracts, "tasks": outer.tasks, "members": outer.members,
+                        "coordination": {"task_states": {"READY": len(outer.tasks)},
+                                         "conflicts": {"contract_collisions": [{"method": "GET", "route": "/api/x"}]},
+                                         "who_is_doing_what": [{"name": "Ravi", "open_tasks": outer.tasks[:1]}]}}
+                self._send(200, data.get(p, []))
+
+            def do_POST(self):
+                outer.auth.append(self.headers.get("Authorization"))
+                b, p = self._body(), self.path.split("/")[-1]
+                if p == "contracts":
+                    outer.contracts.append({**b, "id": f"c{len(outer.contracts)}"})
+                    return self._send(201, outer.contracts[-1])
+                if p == "tasks":
+                    outer.tasks.append({**b, "id": f"t{len(outer.tasks)}", "status": "todo"})
+                    return self._send(201, outer.tasks[-1])
+                if p == "decisions":
+                    outer.decisions.append({**b, "id": "d0"})
+                    return self._send(201, outer.decisions[-1])
+                if p == "next":
+                    return self._send(200, {"action": {"kind": "resolve_conflict", "title": "Resolve the contract conflict",
+                                                       "reasons": ["two tasks register GET /api/x"]}})
+                self._send(404, {"detail": "nope"})
+
+            def do_PATCH(self):
+                self._body()
+                self._send(200, {})
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+
+class ScaffoldBridge(unittest.TestCase):
+    PID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.fake = FakeScaffold()
+        team.init("Citizens report potholes", "Asha:frontend,Ravi:backend", path=self.d)
+        os.environ["SCAFFOLD_TOKEN"] = "scaffold_test"
+        os.environ.pop("SCAFFOLD_ENGINE_URL", None)
+        os.environ.pop("SCAFFOLD_PROJECT_ID", None)
+
+    def tearDown(self):
+        self.fake.srv.shutdown()
+        os.environ.pop("SCAFFOLD_TOKEN", None)
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_connect_writes_scaffold_binding(self):
+        p = scaffold_link.connect(self.d, self.fake.url, self.PID)
+        b = json.loads(p.read_text())
+        self.assertEqual((b["version"], b["project_id"], b["engine_url"]), (1, self.PID, self.fake.url))
+        self.assertNotIn("token", p.read_text())
+        with self.assertRaises(scaffold_link.ScaffoldError):
+            scaffold_link.connect(self.d, "ftp://x", self.PID)
+
+    def test_push_is_idempotent_and_assigns_owners(self):
+        scaffold_link.connect(self.d, self.fake.url, self.PID)
+        c = scaffold_link.Client.from_root(self.d)
+        plan = team.load(self.d)
+        out = scaffold_link.push(self.d, plan, c)
+        self.assertEqual(out["contracts_created"], len(plan["endpoints"]))
+        self.assertTrue(out["decision"])
+        self.assertEqual(out["owners_matched"], 1)                   # Ravi joined; Asha hasn't
+        self.assertTrue(any("Asha" in w for w in out["warnings"]))
+        ravi = [t for t in self.fake.tasks if t.get("owner_id") == self.fake.members[0]["id"]]
+        self.assertTrue(ravi and all(t["title"].startswith("[be-") for t in ravi))
+        self.assertTrue(all("due_at" in t for t in self.fake.tasks))
+        again = scaffold_link.push(self.d, plan, c)
+        self.assertEqual((again["contracts_created"], again["tasks_created"]), (0, 0))
+        self.assertEqual(len(self.fake.decisions), 1)
+        self.assertTrue(all(a == "Bearer scaffold_test" for a in self.fake.auth))
+
+    def test_pull_renders_next_action_and_conflicts(self):
+        scaffold_link.connect(self.d, self.fake.url, self.PID)
+        md = scaffold_link.pull(scaffold_link.Client.from_root(self.d))["markdown"]
+        self.assertIn("Resolve the contract conflict", md)
+        self.assertIn("GET /api/x", md)
+
+    def test_bad_token_and_missing_binding_are_clear(self):
+        with self.assertRaises(scaffold_link.ScaffoldError) as e:
+            scaffold_link.Client.from_root(self.d)
+        self.assertIn("not connected", str(e.exception))
+        scaffold_link.connect(self.d, self.fake.url, self.PID)
+        os.environ["SCAFFOLD_TOKEN"] = "wrong"
+        with self.assertRaises(scaffold_link.ScaffoldError) as e:
+            scaffold_link.pull(scaffold_link.Client.from_root(self.d))
+        self.assertIn("401", str(e.exception))
 
 
 if __name__ == "__main__":

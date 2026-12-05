@@ -66,6 +66,7 @@ Build the tool for the authority side…</pre></div>
         <button role="menuitem" data-act="prompt">✨ Prompt Pro</button>
         <button role="menuitem" data-act="review">🛡 Review my code</button>
         <button role="menuitem" data-act="team">👥 Team check (conflicts &amp; contracts)</button>
+        <button role="menuitem" data-act="debt">🩻 Tech-debt scan (DebtSight)</button>
         <button role="menuitem" data-act="moods">🎭 Show Mishti's moods</button>
         <button role="menuitem" data-act="size">↔ Bigger / smaller</button>
         <hr><button role="menuitem" class="play" data-act="play">🐾 Let's play ›</button>
@@ -132,6 +133,7 @@ const INFO={
  decide:["🏆 Pick the winning idea","Scores each idea against the real judging criteria, lists what is certain and what is still a guess, and tells you the cheapest test to run first.","wren decide \"idea A; idea B; idea C\""],
  prompt:["✨ Prompt Pro","Turns a rough task into a precise prompt for Claude Code / Cursor, with file references from your project.","wren prompt \"add login with OTP\""],
  review:["🛡 Review my code","Built-in checks for secrets, injection and risky patterns, plus CodeRabbit if you have it.","wren review"],
+ debt:["🩻 DebtSight","Scans the whole repo: complexity, duplicated blocks across files, risky code (eval, SQL built from strings, TLS off, hard-coded keys), real dependency advisories from OSV.dev, tests and coverage, and hotspots (complex files that keep changing). Every item has file:line and a fix-effort estimate.","wren debt --fail-on high"],
  team:["👥 Team check","Finds what breaks when 4–5 people push: API field mismatches (userId vs user_id), renamed endpoints, missing env vars, two people editing the same module. Tells the right teammate what to change.","wren team check"]};
 function showPanel(k){const [t,b,c]=INFO[k];document.getElementById("cpTitle").textContent=t;const body=document.getElementById("cpBody");body.textContent="";
   const p=document.createElement("p");p.textContent=b+" On this page it's a preview; on your computer it runs for real:";body.appendChild(p);

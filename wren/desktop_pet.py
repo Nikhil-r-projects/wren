@@ -200,6 +200,7 @@ def run(project=None, quit_after_ms: int | None = None, client=None, script=None
     menu.add_command(label="✨  Prompt Pro", command=lambda: toggle_panel("prompt"))
     menu.add_command(label="🛡  Review my code", command=lambda: toggle_panel("review"))
     menu.add_command(label="👥  Team check (conflicts & contracts)", command=lambda: toggle_panel("team"))
+    menu.add_command(label="🩻  Tech-debt scan (DebtSight)", command=lambda: toggle_panel("debt"))
     menu.add_command(label="📊  Open dashboard", command=dashboard)
     menu.add_cascade(label="⚙  More", menu=more)
     menu.add_separator()

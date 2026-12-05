@@ -61,7 +61,7 @@
       const q = input.value.trim().toLowerCase(); box.innerHTML = "";
       if (q.length < 2) { box.style.display = "none"; return; }
       const hits = idx.filter((i) => (i.title + " " + i.text).toLowerCase().includes(q)).slice(0, 8);
-      box.innerHTML = hits.length ? hits.map((h) => `<a href="${h.href || "#" + h.id}"><b>${esc(h.title)}</b><small>${esc(h.text.slice(0, 90))}</small></a>`).join("") : "<div style='padding:8px'>No results</div>";
+      box.innerHTML = hits.length ? hits.map((h) => `<a href="${esc(h.href || "#" + h.id)}"><b>${esc(h.title)}</b><small>${esc(h.text.slice(0, 90))}</small></a>`).join("") : "<div style='padding:8px'>No results</div>";
       box.style.display = "block";
     };
     input.addEventListener("input", run);

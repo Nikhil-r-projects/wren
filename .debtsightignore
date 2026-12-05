@@ -1,0 +1,3 @@
+# build output copied from site/_src
+site/assets/*
+site/*.html

@@ -31,6 +31,7 @@
       { "command": "wren.openHud", "title": "Wren: Open voice panel in browser" },
       { "command": "wren.decide", "title": "Wren: Pick the winning idea (rubric + certainties vs uncertainties)" },
       { "command": "wren.teamCheck", "title": "Wren: Team check (contract drift, conflicts, env)" },
+      { "command": "wren.debt", "title": "Wren: DebtSight tech-debt scan" },
       { "command": "wren.teamFeature", "title": "Wren: Request a feature from a teammate's module" },
       { "command": "wren.setup", "title": "Wren: One-command setup" }
     ],

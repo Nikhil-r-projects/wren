@@ -87,6 +87,28 @@ so **every teammate's AI agent works from the same contract**.
 | `wren team announce "…" --to backend` | Tell a role or person about a change. |
 | `wren team scenarios` | The 30 scenarios Wren handles (hackathon and company). |
 
+## DebtSight — technical debt, whole repo
+`wren debt` (or Mishti → Tech-debt scan) scans every file: complexity, nesting and long functions per language,
+copy-paste across files, risky calls (eval/exec, pickle, SQL built from strings, TLS off, hard-coded keys — redacted),
+**real dependency advisories from OSV.dev** (free, no key), tests and **measured** coverage when a report exists, and
+hotspots (complex files that keep changing in git). Each item has `file:line`, severity and fix effort; the report
+also comes as HTML, JSON and SARIF (GitHub code scanning). `wren debt --fail-on high` is a CI gate;
+`.debtsightignore` skips generated folders; `--explain` asks your AI brain what to fix first.
+Ported from **DebtSight in [Co-DNA](https://github.com/RohanNK86/Co-DNA_FullProject)** — same scoring formulas,
+plus whole-repo scanning, real advisories instead of simulated ones, and honest coverage.
+
+## Scaffold — the always-on team server
+[Scaffold](https://github.com/Nikhil-r-projects/wren_close_team_connector-scaffold-) gives every teammate's AI agent
+the team's live tasks, decisions and API contracts over MCP, and reports real diffs back. Wren's team mode works
+from git alone; connect the two when your team runs a Scaffold engine:
+```bash
+wren team connect --engine https://<engine> --project <scaffold project id>   # writes .scaffold/project.json
+wren team push      # contracts, conventions decision and per-person tasks → Scaffold (idempotent)
+wren team pull      # next action, conflicts, who is doing what
+```
+Token: `SCAFFOLD_TOKEN` (a PAT from the Scaffold dashboard) or the one `scaffold init` stored. `wren team feature`
+pushes its contract change to Scaffold automatically when connected.
+
 ## Use it
 ```bash
 wren research "Reduce traffic signal violations in Bengaluru" --hours 24 --team 4

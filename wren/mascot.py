@@ -153,6 +153,9 @@ def build_chat_panel(tk, root, client, accent, state, anchor):
         def team():
             run_bg(lambda: (client.call("POST", "/team/check", {}, timeout=120)["markdown"][:6000], []))
 
+        def debt():
+            run_bg(lambda: (client.call("POST", "/debt", {}, timeout=300)["markdown"][:6000], []))
+
         actions = {"ask": ask, "research": lambda _e=None: research(), "prompt": lambda _e=None: prompt(),
                    "decide": lambda _e=None: decide()}
         entry.bind("<Return>", actions.get(mode or "ask", ask))
@@ -170,6 +173,8 @@ def build_chat_panel(tk, root, client, accent, state, anchor):
             review()
         elif mode == "team":
             team()
+        elif mode == "debt":
+            debt()
         else:
             show(hints.get(mode, "Hi, I'm Mishti! Ask me about your project, paste a problem statement and press "
                                  "Research, or describe a task for Prompt Pro."))

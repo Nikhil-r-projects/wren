@@ -323,6 +323,35 @@ def cmd_decide(a):
     print(f"   Full brief: {path}")
 
 
+def cmd_debt(a):
+    from wren import debtsight
+    cfg = config.load()
+    _need(cfg, "read_project")
+    dc = cfg.get("debt", {})
+    vulns = dc.get("check_vulns", True) and not a.no_vulns and config.allowed(cfg, "web_research")
+    root = a.project or os.getcwd()
+    print(ACC(f"\n DebtSight is scanning {root} …"))
+    r = debtsight.scan(root, check_vulns=vulns, hourly_rate=float(a.rate or dc.get("hourly_rate", 50)),
+                       currency=(a.currency or dc.get("currency", "USD")).upper())
+    paths = debtsight.write_outputs(root, r)
+    if a.json:
+        print(json.dumps(r, indent=1))
+    else:
+        print(debtsight.markdown(r, top=a.top))
+    print(DIM(f"\n   HTML: {paths['html']}  ·  SARIF: {paths['sarif']}  ·  JSON: {paths['json']}"))
+    if a.explain:
+        ctx = _ctx(cfg, False, lambda *_: None)
+        if not ctx.provider.offline and config.allowed(cfg, "send_to_ai"):
+            from wren.llm import safe_complete
+            items = "\n".join(f"{i['id']} {i['file']}:{i['line']} [{i['severity']}] {i['details']}" for i in r["issues"][:12])
+            txt, err = safe_complete(ctx.provider, f"Technical-debt findings (ids are real):\n{items}\n\nIn plain words, for a "
+                                     "hackathon team: what to fix in the next 2 hours, what to leave, and why. Cite ids like D3. "
+                                     "Under 160 words.", "You are a pragmatic senior engineer.")
+            print("\n" + (txt if txt and not err else DIM("(no AI brain available for --explain)")))
+    if not debtsight.gate(r, a.fail_on):
+        raise SystemExit(f"wren: DebtSight gate failed (--fail-on {a.fail_on})")
+
+
 def cmd_team(a):
     from wren import team, team_scenarios
     cfg = config.load()
@@ -349,6 +378,14 @@ def cmd_team(a):
         for who, what in r["actions"]:
             print(f"   → {ACC(who)}: {what}")
         print(DIM("   Commit and push .wren-team/ so they see it on `wren team sync`."))
+        from wren import scaffold_link as sl
+        r = team.root(a.project)
+        if sl.read_binding(r):  # connected to a Scaffold engine: their agents see it immediately too
+            try:
+                out = sl.push(r, team.load(r), sl.Client.from_root(r))
+                print(f"   {OK} Scaffold updated live ({out['contracts_created']} contract(s), {out['tasks_created']} task(s))")
+            except sl.ScaffoldError as e:
+                print(f"   {DIM('Scaffold not updated: ' + str(e))}")
     elif a.action == "announce":
         e = team.announce(" ".join(a.text), a.to.split(",") if a.to else None, me or None, a.project)
         print(f"{OK} Told {', '.join(e['to'])}. Commit + push .wren-team/feed.md.")
@@ -370,6 +407,33 @@ def cmd_team(a):
         print(f"{OK} {h}" if h else "not a git repo")
     elif a.action == "scenarios":
         print(team_scenarios.markdown())
+    elif a.action in ("connect", "push", "pull"):
+        from wren import scaffold_link as sl
+        r = team.root(a.project)
+        try:
+            if a.action == "connect":
+                if not (a.engine and a.scaffold_project):
+                    raise sl.ScaffoldError("usage: wren team connect --engine https://<engine> --project <scaffold project id>")
+                p = sl.connect(r, a.engine, a.scaffold_project)
+                print(f"{OK} Bound to Scaffold project {a.scaffold_project} at {a.engine} ({p.relative_to(r)} — commit it)")
+                res = sl.resolve(r)
+                print("   token: " + ("found" if res["token"] else "missing — set SCAFFOLD_TOKEN or run `scaffold init` once"))
+                if res["token"]:
+                    a.action = "push"
+            if a.action == "push":
+                plan = team.load(r)
+                if not plan:
+                    raise sl.ScaffoldError("no Wren team plan here — run `wren team init` first")
+                out = sl.push(r, plan, sl.Client.from_root(r))
+                print(f"{OK} Scaffold: {out['contracts_created']} contracts + {out['tasks_created']} tasks created "
+                      f"({out['contracts_existing']} + {out['tasks_existing']} already there), "
+                      f"{out['owners_matched']} teammates matched")
+                for w in out["warnings"]:
+                    print(f"   {DIM(w)}")
+            elif a.action == "pull":
+                print(sl.pull(sl.Client.from_root(r))["markdown"])
+        except sl.ScaffoldError as e:
+            raise SystemExit(f"wren: {e}")
 
 
 def cmd_scout(a):
@@ -535,8 +599,21 @@ def main(argv=None) -> int:
     s = sub.add_parser("pitch", help="rehearse your pitch against the clock")
     s.add_argument("--minutes", type=float, default=3)
     s.set_defaults(fn=cmd_pitch)
+    s = sub.add_parser("debt", help="DebtSight: technical-debt scan of the whole repo (complexity, duplication, security, "
+                                     "real dependency advisories, tests, hotspots) → markdown/HTML/SARIF")
+    s.add_argument("--top", type=int, default=25)
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--no-vulns", action="store_true", help="skip the OSV.dev advisory lookup (offline)")
+    s.add_argument("--fail-on", choices=["high", "medium"], help="exit 1 if items of this severity exist (CI gate)")
+    s.add_argument("--rate", type=float, help="hourly rate for the cost estimate")
+    s.add_argument("--currency", help="USD, INR, EUR …")
+    s.add_argument("--explain", action="store_true", help="ask your AI brain what to fix first")
+    s.set_defaults(fn=cmd_debt)
     s = sub.add_parser("team", help="team mode: contract, owners, drift check, change propagation (4–5 people)")
-    s.add_argument("action", choices=["init", "check", "feature", "announce", "sync", "done", "context", "hook", "scenarios"])
+    s.add_argument("action", choices=["init", "check", "feature", "announce", "sync", "done", "context", "hook", "scenarios",
+                                      "connect", "push", "pull"])
+    s.add_argument("--engine", help="Scaffold engine URL (team connect)")
+    s.add_argument("--project", dest="scaffold_project", help="Scaffold project id (team connect)")
     s.add_argument("text", nargs="*")
     s.add_argument("--members", help='"Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch"')
     s.add_argument("--stack", default="react-fastapi", choices=["react-fastapi", "react-express", "nextjs"])

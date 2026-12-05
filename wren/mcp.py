@@ -8,6 +8,7 @@ and small, relevant chunks of the project — the token-light context it needs t
 """
 from __future__ import annotations
 
+import os
 import json
 import sys
 
@@ -53,6 +54,9 @@ TOOLS = [
      "description": "Pick the winning idea: scores candidate ideas on real judging rubrics (hackathon / corporate / sih), separates certainties (corroborated claims) from uncertainties, maps assumptions by risk with a 2-hour test each, and runs a premortem.",
      "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}, "ideas": {"type": "string", "description": "ideas separated by ';'"},
                                                        "rubric": {"type": "string", "enum": ["hackathon", "corporate", "sih"]}}, "required": ["topic", "ideas"]}},
+    {"name": "wren_debt",
+     "description": "DebtSight technical-debt scan of the project: complexity, cross-file duplication, security patterns, real dependency advisories (OSV.dev), tests/coverage, complexity×churn hotspots. Returns a prioritised list with file:line for each item.",
+     "inputSchema": {"type": "object", "properties": {"top": {"type": "integer", "description": "items to return (default 25)"}}}},
     {"name": "team_context",
      "description": "TEAM MODE. Call before writing code in a team repo: the API contract (endpoints, exact function names, field casing, error shape), which folders you may edit, your next tasks and the latest team feed.",
      "inputSchema": {"type": "object", "properties": {"me": {"type": "string", "description": "your name in TEAM.md"}}}},
@@ -138,6 +142,15 @@ class Server:
         config.require(self.cfg, "web_research")
         from wren import decide
         return decide.brief(topic, ideas, mode=rubric or self.cfg.get("research", {}).get("rubric", "hackathon"))["markdown"]
+
+    def wren_debt(self, top=25):
+        config.require(self.cfg, "read_project")
+        from wren import debtsight
+        dc = self.cfg.get("debt", {})
+        r = debtsight.scan(self.project or os.getcwd(), check_vulns=dc.get("check_vulns", True) and config.allowed(self.cfg, "web_research"),
+                           hourly_rate=float(dc.get("hourly_rate", 50)), currency=dc.get("currency", "USD"))
+        debtsight.write_outputs(self.project or os.getcwd(), r)
+        return debtsight.markdown(r, top=int(top or 25))
 
     def team_context(self, me=""):
         from wren import team
