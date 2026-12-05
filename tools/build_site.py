@@ -61,6 +61,7 @@ def build():
     shutil.copy(SRC / "site.js", OUT / "assets" / "site.js")
     shutil.copy(SRC / "mascot.js", OUT / "assets" / "mascot.js")
     shutil.copy(SRC / "pet.js", OUT / "assets" / "pet.js")
+    shutil.copy(SRC / "mishti.js", OUT / "assets" / "mishti.js")
     (OUT / "assets" / "cat").mkdir(exist_ok=True)
     shutil.copy(ROOT / "wren" / "data" / "cat" / "sheet.png", OUT / "assets" / "cat" / "sheet.png")
     (OUT / "assets" / "favicon.svg").write_text(pixelcat.favicon_svg(), encoding="utf-8")

@@ -9,18 +9,18 @@
 <meta property="og:image" content="assets/social-card.png">
 <meta name="theme-color" content="#120E24">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="assets/cat/sheet.png" as="image">
+<link rel="preconnect" href="https://images.unsplash.com">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/instrument-serif@5/400.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/instrument-serif@5/400-italic.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/atkinson-hyperlegible@5/400.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/atkinson-hyperlegible@5/700.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/pixelify-sans@5/600.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fredoka@5/600.css">
 <style>
 :root{
-  --night:#120E24; --ginger:#F2A541; --cream:#F6EBDD; --moon:#CFE3FF;
+  --night:#120E24; --ginger:#F2A541; --cream:#F6EBDD; --moon:#CFE3FF; --teal:#2FB8A6;
   --mute:#B7AFCB; --line:rgba(246,235,221,.16); --danger:#FF6B5E; --ok:#8BE3B0;
   --serif:"Instrument Serif",Georgia,"Times New Roman",serif; --body:"Atkinson Hyperlegible",system-ui,sans-serif;
-  --pixel:"Pixelify Sans",ui-monospace,monospace;
+  --round:"Fredoka","Trebuchet MS",system-ui,sans-serif;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -32,21 +32,33 @@ a{color:var(--moon)}
 .skip:focus{left:8px}
 
 #sky{position:fixed;inset:0;background:radial-gradient(1200px 700px at 70% 10%,#3B2652 0%,transparent 60%),radial-gradient(900px 600px at 10% 90%,#1E2A4F 0%,transparent 60%),linear-gradient(#0E0B1E,#1A1230 60%,#120E24)}
-#stars,#gl{position:fixed;inset:0;width:100%;height:100%}
-#gl{touch-action:pan-y}
-#fallback{position:fixed;display:none;image-rendering:pixelated;right:6vw;top:24vh;width:min(56vmin,520px)}
+#stars{position:fixed;inset:0;width:100%;height:100%}
+#photo{position:fixed;inset:0;z-index:5;pointer-events:none;will-change:opacity,transform}
+#photo img{position:absolute;right:0;top:0;height:100%;width:min(62vw,100%);object-fit:cover;object-position:50% 30%}
+#photo::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#120E24 34%,rgba(18,14,36,.55) 52%,rgba(18,14,36,0) 72%),linear-gradient(0deg,#120E24 0%,rgba(18,14,36,0) 30%)}
 body.crt::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:60;background:repeating-linear-gradient(rgba(0,0,0,0) 0 2px,rgba(0,0,0,.18) 2px 3px)}
+
+/* Mishti's stage: a night window she sits in, moved by scroll */
+#stage{position:fixed;left:0;top:0;z-index:12;width:var(--w);height:calc(var(--w) * 1.25);--w:min(40vmin,400px);transform-origin:50% 88%;will-change:transform;pointer-events:none;opacity:0}
+#window{position:absolute;inset:0;transition:opacity .6s}
+#cat{position:absolute;left:14%;right:14%;bottom:9%;height:62%;pointer-events:auto;cursor:pointer;touch-action:pan-y}
+#friends{position:fixed;inset:0;z-index:11;pointer-events:none}
+.friend{position:absolute;width:min(17vmin,170px);opacity:0;transform:translate(-50%,-50%) scale(.6);transition:opacity .6s,transform .7s cubic-bezier(.34,1.5,.64,1)}
+.friend.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.friend .c{height:calc(min(17vmin,170px) * 1.1)}
+.friend .tag{display:block;text-align:center;font:600 14px var(--round);color:var(--cream);margin-top:4px}
+.friend .tag small{display:block;color:var(--mute);font:13px var(--body)}
 
 .bar{position:fixed;inset:0 0 auto 0;z-index:50;display:flex;align-items:center;gap:22px;padding:18px clamp(16px,3.4vw,40px);
   background:linear-gradient(rgba(14,11,30,.85),rgba(14,11,30,0))}
-.brand{font:600 22px var(--pixel);color:var(--cream);text-decoration:none;letter-spacing:.5px}
+.brand{font:600 24px var(--round);color:var(--cream);text-decoration:none}
 .bar nav{margin-left:auto;display:flex;gap:20px;align-items:center}
 .bar nav a{color:var(--mute);text-decoration:none;font-size:15px}
 .bar nav a:hover{color:var(--cream)}
 .bar .cta{color:var(--night);background:var(--ginger);padding:8px 16px;border-radius:999px;font-weight:700}
 @media (max-width:720px){.bar nav a:not(.cta){display:none}}
 
-.clock{position:fixed;right:clamp(10px,2.2vw,30px);top:50%;transform:translateY(-50%);z-index:40;height:60vh;width:150px;font:12px var(--pixel);color:var(--mute);pointer-events:none}
+.clock{position:fixed;right:clamp(10px,2.2vw,30px);top:50%;transform:translateY(-50%);z-index:40;height:60vh;width:150px;font:600 12px var(--round);color:var(--mute);pointer-events:none}
 .clock .rail{position:absolute;right:6px;top:0;bottom:0;width:1px;background:var(--line)}
 .clock .fill{position:absolute;right:6px;top:0;width:1px;background:var(--ginger);height:0}
 .clock .now{position:absolute;right:0;width:13px;height:13px;margin-top:-6px;border-radius:50%;background:var(--ginger);box-shadow:0 0 14px var(--ginger)}
@@ -59,32 +71,28 @@ body.crt::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:60
 .ctl button{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:rgba(18,14,36,.7);color:var(--cream);cursor:pointer;display:grid;place-items:center;font-size:16px}
 .ctl button[aria-pressed="true"]{border-color:var(--ginger);color:var(--ginger)}
 
-.spot{position:fixed;z-index:30;transform:translate(-50%,-50%);width:34px;height:34px;border-radius:50%;border:1px solid rgba(246,235,221,.6);background:rgba(18,14,36,.6);color:var(--cream);
-  font:600 12px var(--pixel);display:grid;place-items:center;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .4s,border-color .3s,box-shadow .3s}
-.spot.show{opacity:1;pointer-events:auto}
-.spot.on{border-color:var(--ginger);box-shadow:0 0 0 7px rgba(242,165,65,.2);color:var(--ginger)}
-
-main{position:relative;z-index:20}
+main{position:relative;z-index:20;pointer-events:none}
+main a,main button,main input,main label,main code{pointer-events:auto}
 section.chap{min-height:100vh;min-height:100svh;display:flex;align-items:center;padding:0 clamp(20px,6vw,90px)}
 section.tall{align-items:flex-start}
 section.tall > .sticky{position:sticky;top:0;min-height:100vh;min-height:100svh;display:flex;align-items:center;width:100%}
 .copy{max-width:min(560px,92vw)}
 .copy.right{margin-left:auto}
-.kicker{font:600 14px var(--pixel);color:var(--ginger);margin:0 0 10px}
+.kicker{font:600 15px var(--round);color:var(--ginger);margin:0 0 10px}
 h1,h2{font-family:var(--serif);font-weight:400;margin:0;line-height:.95;letter-spacing:-.01em}
-h1{font-size:clamp(84px,16vw,230px)}
+h1{font-size:clamp(84px,15vw,220px)}
 h2{font-size:clamp(46px,7vw,100px)}
 h2 em{font-style:italic;color:var(--ginger)}
 .lede{font-size:clamp(18px,2vw,22px);max-width:34ch;margin:18px 0 0}
 .facts{list-style:none;padding:0;margin:26px 0 0;border-top:1px solid var(--line)}
 .facts li{padding:12px 0;border-bottom:1px solid var(--line)}
-.cue{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);font-size:14px;color:var(--mute);text-decoration:none}
+.cue{position:absolute;left:clamp(20px,6vw,90px);bottom:28px;font-size:14px;color:var(--mute);text-decoration:none}
 .shade{background:radial-gradient(closest-side,rgba(14,11,30,.8),rgba(14,11,30,.45) 70%,rgba(14,11,30,0));padding:30px 36px;margin:-30px -36px}
 
 .feat{list-style:none;padding:0;margin:24px 0 0}
 .feat button{all:unset;display:grid;grid-template-columns:60px 1fr;gap:12px;padding:13px 0;border-bottom:1px solid var(--line);cursor:pointer;width:100%}
 .feat button:focus-visible{outline:2px solid var(--ginger)}
-.feat .h{font:600 13px var(--pixel);color:var(--mute);padding-top:7px}
+.feat .h{font:600 13px var(--round);color:var(--mute);padding-top:7px}
 .feat .n{font:400 clamp(25px,2.6vw,32px)/1.1 var(--serif);color:var(--mute);transition:color .3s}
 .feat .d{grid-column:2;font-size:15.5px;max-height:0;overflow:hidden;transition:max-height .5s ease}
 .feat li.on .n{color:var(--cream)} .feat li.on .h{color:var(--ginger)} .feat li.on .d{max-height:220px}
@@ -115,6 +123,7 @@ h2 em{font-style:italic;color:var(--ginger)}
 .sw input:focus-visible+span{outline:2px solid var(--ginger);outline-offset:2px}
 .poses{display:flex;gap:8px;flex-wrap:wrap}
 .btn,.poses button{border:1px solid var(--line);background:rgba(18,14,36,.65);color:var(--cream);border-radius:999px;padding:8px 15px;font:15px var(--body);cursor:pointer;text-decoration:none;display:inline-block}
+.btn:hover,.poses button:hover{border-color:var(--cream)}
 .poses button[aria-pressed="true"]{border-color:var(--ginger);color:var(--ginger)}
 .btn.primary{background:var(--ginger);border-color:var(--ginger);color:var(--night);font-weight:700}
 .hint{font-size:14px;color:var(--mute)}
@@ -135,14 +144,20 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
 #gate{position:fixed;inset:0;z-index:90;display:grid;place-items:center;background:radial-gradient(800px 500px at 50% 40%,#2A1B3D,#0E0B1E 70%);transition:opacity .8s ease}
 #gate.out{opacity:0;pointer-events:none}
 #gate .in{text-align:center;padding:24px;max-width:560px}
-#gate svg{width:128px;height:128px}
-#gate .pct{font:600 15px var(--pixel);color:var(--ginger);margin-top:8px}
+#gateCat{width:170px;height:186px;margin:0 auto}
+#gate .pct{font:600 15px var(--round);color:var(--ginger);margin-top:8px}
 #gate p{color:var(--mute);margin:16px auto 22px;max-width:40ch}
 #gate .choose{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;opacity:.35;transition:opacity .5s}
 #gate.ready .choose{opacity:1}
 .copy,.board{min-width:0;width:100%}
-@media (max-width:720px){section.chap{align-items:flex-end;padding-bottom:12vh}section.chap.tall{align-items:flex-start;padding-bottom:0}.copy.right{margin-left:0}
-  section.tall>.sticky{align-items:flex-end;padding-bottom:9vh}h2{font-size:clamp(40px,11vw,64px)}.feat .n{font-size:22px}.feat button{padding:9px 0}.cmd span{min-width:84px}}
+@media (max-width:720px){
+  #photo img{width:100%;object-position:60% 20%}
+  #photo::after{background:linear-gradient(0deg,#120E24 36%,rgba(18,14,36,.4) 62%,rgba(18,14,36,.1) 100%)}
+  #stage{--w:min(58vw,300px)}
+  section.chap{align-items:flex-end;padding-bottom:10vh}section.chap.tall{align-items:flex-start;padding-bottom:0}.copy.right{margin-left:0}
+  section.tall>.sticky{align-items:flex-end;padding-bottom:8vh}h2{font-size:clamp(40px,11vw,64px)}.feat .n{font-size:22px}.feat button{padding:9px 0}.cmd span{min-width:84px}
+  .friend{width:22vw}.friend .c{height:24vw}
+}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.shake{animation:none}}
 </style>
 </head>
@@ -150,22 +165,36 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
 <a class="skip" href="#install">Skip to install</a>
 <div id="sky" aria-hidden="true"></div>
 <canvas id="stars" aria-hidden="true"></canvas>
-<canvas id="gl" aria-hidden="true"></canvas>
-<canvas id="fallback" width="40" height="34" aria-hidden="true"></canvas>
+<div id="photo" aria-hidden="true"><img alt="" src="https://images.unsplash.com/photo-1698170923464-e46a80163f0c?w=1400&amp;q=80&amp;auto=format&amp;fit=crop" fetchpriority="high"></div>
+
+<div id="stage" aria-hidden="true">
+  <svg id="window" viewBox="0 0 320 400" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="nightG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2B2357"/><stop offset="1" stop-color="#5B3B6E"/></linearGradient>
+      <radialGradient id="glowG" cx=".5" cy=".55" r=".6"><stop offset="0" stop-color="#F2A541" stop-opacity=".35"/><stop offset="1" stop-color="#F2A541" stop-opacity="0"/></radialGradient>
+    </defs>
+    <ellipse cx="160" cy="250" rx="190" ry="170" fill="url(#glowG)"/>
+    <path d="M40 360 V130 A120 120 0 0 1 280 130 V360 Z" fill="url(#nightG)" stroke="#E9D9C4" stroke-width="12"/>
+    <circle cx="214" cy="104" r="26" fill="#FFF3D6"/><circle cx="226" cy="96" r="24" fill="#3A2D62"/>
+    <g fill="#FFF3D6"><circle cx="96" cy="96" r="2.2"/><circle cx="130" cy="64" r="1.6"/><circle cx="246" cy="170" r="1.8"/><circle cx="78" cy="168" r="1.4"/><circle cx="170" cy="140" r="1.3"/></g>
+    <path d="M40 220 H280 M160 26 V360" stroke="#E9D9C4" stroke-width="7" opacity=".9"/>
+    <path d="M58 300 Q80 270 100 300 T142 300 T184 300 T226 300 T264 300 V352 H58 Z" fill="#3A2D62" opacity=".7"/>
+    <rect x="14" y="352" width="292" height="26" rx="8" fill="#E9D9C4" stroke="#4A2E22" stroke-width="3"/>
+    <rect x="24" y="376" width="272" height="12" rx="4" fill="#C9B49B"/>
+    <g transform="translate(250 330)"><path d="M-16 22 L-12 -4 H12 L16 22 Z" fill="#C8674A" stroke="#4A2E22" stroke-width="3"/><path d="M0 -4 C-14 -18 -16 -34 -6 -40 C0 -30 2 -18 0 -4 C4 -20 12 -30 20 -30 C18 -18 10 -8 0 -4" fill="#5FAF6B" stroke="#4A2E22" stroke-width="2.5"/></g>
+  </svg>
+  <div id="cat" role="button" aria-label="Pet Mishti"></div>
+</div>
+<div id="friends" aria-hidden="true"></div>
 <svg id="crack" aria-hidden="true"></svg>
 <div id="flash" aria-hidden="true"></div>
 
 <div id="gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
   <div class="in">
-    <svg viewBox="0 0 120 120" aria-hidden="true">
-      <circle cx="60" cy="60" r="40" fill="none" stroke="#3A2A55" stroke-width="2"/>
-      <circle id="yarnArc" cx="60" cy="60" r="40" fill="none" stroke="#F2A541" stroke-width="5" stroke-linecap="round" stroke-dasharray="251" stroke-dashoffset="251" transform="rotate(-90 60 60)"/>
-      <path d="M32 46c18 6 40 6 56 0M28 64c20 8 44 8 64 0M36 82c16 5 32 5 48 0" stroke="#F2A541" stroke-width="2" fill="none" opacity=".6"/>
-      <path d="M100 60 Q112 80 96 100" stroke="#F2A541" stroke-width="3" fill="none"/>
-    </svg>
+    <div id="gateCat"></div>
     <div class="pct" id="pct">0%</div>
-    <h2 id="gateTitle" style="font-size:clamp(36px,6vw,58px);margin-top:16px">Mishti is asleep.</h2>
-    <p>She is Wren, a hackathon co-pilot that lives on your desktop. Scroll to wake her and see what she does.</p>
+    <h2 id="gateTitle" style="font-size:clamp(36px,6vw,58px);margin-top:12px">Mishti is asleep.</h2>
+    <p>She is Wren, a hackathon co-pilot that lives on your desktop. Wake her and scroll to see what she does.</p>
     <div class="choose"><button class="btn primary" id="wakeSound" type="button">Wake her, with sound</button><button class="btn" id="wakeQuiet" type="button">Wake her quietly</button></div>
   </div>
 </div>
@@ -177,19 +206,18 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
 
 <div class="clock" aria-hidden="true"><span class="read" id="clockRead">00:00</span><div class="rail"></div><div class="fill" id="clockFill"></div><div class="now" id="clockNow"></div><div id="clockTicks"></div></div>
 <div class="ctl"><button type="button" id="snd" aria-pressed="false" aria-label="Sound">♪</button><button type="button" id="crtBtn" aria-pressed="false" aria-label="Scanline effect">▤</button></div>
-<div id="spots"></div>
 
 <main id="main" tabindex="-1">
-  <section class="chap" id="wake" data-cam="hero" data-hour="0" data-label="Asleep" aria-labelledby="t-wake">
-    <div class="copy shade">
+  <section class="chap" id="wake" data-hour="0" data-label="Asleep" aria-labelledby="t-wake">
+    <div class="copy">
       <p class="kicker">Wren, the hackathon co-pilot</p>
       <h1 id="t-wake">Mishti</h1>
       <p class="lede">A cat that lives on your desktop, reads the research, argues with your idea, and keeps your team's code fitting together.</p>
     </div>
-    <a class="cue" href="#hour">Scroll to wake her</a>
+    <a class="cue" href="#hour">Scroll and she climbs into your window ↓</a>
   </section>
 
-  <section class="chap" id="hour" data-cam="statement" data-hour="1" data-label="Awake" aria-labelledby="t-hour">
+  <section class="chap" id="hour" data-hour="1" data-label="Awake" aria-labelledby="t-hour">
     <div class="copy right shade">
       <h2 id="t-hour">Built for the hour <em>before</em> the deadline</h2>
       <ul class="facts">
@@ -201,27 +229,27 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
     </div>
   </section>
 
-  <section class="chap tall" id="features" data-cam="features" data-hour="2" data-label="Research" aria-labelledby="t-feat" style="min-height:330vh">
+  <section class="chap tall" id="features" data-hour="2" data-label="Research" aria-labelledby="t-feat" style="min-height:330vh">
     <div class="sticky"><div class="copy shade">
       <h2 id="t-feat">Click her. Everything is there.</h2>
       <ul class="feat" id="featList">
-        <li data-spot="head"><button type="button"><span class="h">H+0</span><span class="n">Deep research</span><span class="d">She reads 100+ papers and 50+ other sources (OpenAlex, Crossref, arXiv, GitHub, Hacker News and more). Retracted work is thrown out and every claim links its source. <code>wren research</code></span></button></li>
-        <li data-spot="paw"><button type="button"><span class="h">H+1</span><span class="n">Pick the winning idea</span><span class="d">Scores your ideas the way judges do, splits what's certain from what's a guess, and names the 2-hour test for the riskiest part. <code>wren decide</code></span></button></li>
-        <li data-spot="eye"><button type="button"><span class="h">H+18</span><span class="n">Tech-debt x-ray</span><span class="d">DebtSight scans the whole repo: tangled code, copy-paste, risky calls, real dependency advisories, hotspots. <code>wren debt</code></span></button></li>
-        <li data-spot="tail"><button type="button"><span class="h">H+23</span><span class="n">Let's play</span><span class="d">Laser, yarn ball, toy mouse. Always the last item in her menu, because it's 3 a.m.</span></button></li>
-        <li data-spot="desk"><button type="button"><span class="h">Day 0</span><span class="n">One command to set up</span><span class="d">Agree to the terms once; she connects your AI brain, Claude Code and VS Code, and starts at login. <code>wren setup</code></span></button></li>
+        <li data-pose="work"><button type="button"><span class="h">H+0</span><span class="n">Deep research</span><span class="d">She reads 100+ papers and 50+ other sources (OpenAlex, Crossref, arXiv, GitHub, Hacker News and more). Retracted work is thrown out and every claim links its source. <code>wren research</code></span></button></li>
+        <li data-pose="paw"><button type="button"><span class="h">H+1</span><span class="n">Pick the winning idea</span><span class="d">Scores your ideas the way judges do, splits what's certain from what's a guess, and names the 2-hour test for the riskiest part. <code>wren decide</code></span></button></li>
+        <li data-pose="xray"><button type="button"><span class="h">H+18</span><span class="n">Tech-debt x-ray</span><span class="d">DebtSight scans the whole repo: tangled code, copy-paste, risky calls, real dependency advisories, hotspots. <code>wren debt</code></span></button></li>
+        <li data-pose="happy"><button type="button"><span class="h">H+23</span><span class="n">Let's play</span><span class="d">Laser, yarn ball, toy mouse. Always the last item in her menu, because it's 3 a.m.</span></button></li>
+        <li data-pose="sit"><button type="button"><span class="h">Day 0</span><span class="n">One command to set up</span><span class="d">Agree to the terms once; she connects your AI brain, Claude Code and VS Code, and starts at login. <code>wren setup</code></span></button></li>
       </ul>
     </div></div>
   </section>
 
-  <section class="chap tall" id="pounce" data-cam="pounce" data-hour="3" data-label="Pounce" aria-labelledby="t-pounce" style="min-height:230vh">
+  <section class="chap tall" id="pounce" data-hour="3" data-label="Pounce" aria-labelledby="t-pounce" style="min-height:230vh">
     <div class="sticky" style="justify-content:center;text-align:center"><div class="copy" style="opacity:0;max-width:900px" id="pounceCopy">
       <h2 id="t-pounce" style="font-size:clamp(84px,17vw,250px)"><span class="glitch" data-t="Crack.">Crack.</span></h2>
       <p class="lede" style="margin:18px auto 0">That's your riskiest assumption breaking at hour 2, not at hour 23 in front of the judges.</p>
     </div></div>
   </section>
 
-  <section class="chap tall" id="team" data-cam="team" data-hour="8" data-label="Team" aria-labelledby="t-team" style="min-height:260vh">
+  <section class="chap tall" id="team" data-hour="8" data-label="Team" aria-labelledby="t-team" style="min-height:260vh">
     <div class="sticky"><div class="copy shade">
       <h2 id="t-team">Four people. <em>One</em> build that runs.</h2>
       <p class="lede"><code>wren team init</code> gives everyone their own folders, one API contract and exact function names. When Ravi renames a route, Mishti tells Asha before it breaks.</p>
@@ -229,12 +257,13 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
     </div></div>
   </section>
 
-  <section class="chap" id="atelier" data-cam="atelier" data-hour="12" data-label="Customize" aria-labelledby="t-atelier">
+  <section class="chap" id="atelier" data-hour="12" data-label="Customize" aria-labelledby="t-atelier">
     <div class="copy shade">
       <h2 id="t-atelier">Make her yours</h2>
-      <p class="hint">Drag her to turn her around. Your choices stay in this browser and can be copied into Wren.</p>
+      <p class="hint">Tap her for a purr. Your choices stay in this browser and can be copied into Wren.</p>
       <div class="atelier">
-        <fieldset><legend>Fur <b id="furName">Ginger</b></legend><div class="sw" id="fur"></div></fieldset>
+        <fieldset><legend>Coat <b id="furName">Ginger</b></legend><div class="sw" id="fur"></div></fieldset>
+        <fieldset><legend>Eyes <b id="eyeName">Green</b></legend><div class="sw" id="eyes"></div></fieldset>
         <fieldset><legend>Scarf <b id="scarfName">Teal</b></legend><div class="sw" id="scarf"></div></fieldset>
         <div><div class="hint" style="margin-bottom:8px">Pose</div><div class="poses" id="poses"></div></div>
         <div><button class="btn" type="button" id="copyCfg">Copy settings for Wren</button> <span class="hint" id="copyNote" role="status"></span></div>
@@ -242,7 +271,7 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
     </div>
   </section>
 
-  <section class="chap" id="spec" data-cam="spec" data-hour="20" data-label="Specs" aria-labelledby="t-spec">
+  <section class="chap" id="spec" data-hour="20" data-label="Specs" aria-labelledby="t-spec">
     <div class="copy right shade" style="max-width:680px">
       <h2 id="t-spec">Specification</h2>
       <dl class="spec">
@@ -258,7 +287,7 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
     </div>
   </section>
 
-  <section class="chap" id="install" data-cam="install" data-hour="24" data-label="Ship" aria-labelledby="t-install">
+  <section class="chap" id="install" data-hour="24" data-label="Ship" aria-labelledby="t-install">
     <div class="board shade">
       <h2 id="t-install">Take her to your next hackathon</h2>
       <p class="lede">Copy one line. It asks you once, then sets everything up.</p>
@@ -269,340 +298,222 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
     </div>
   </section>
 </main>
-<footer>Mishti and Wren are original designs. Research claims always link their sources, so check them. Updated __UPDATED__.</footer>
+<footer>Mishti and Wren are original designs. Opening photo by <a href="https://unsplash.com/@limamauro23?utm_source=wren&amp;utm_medium=referral">Mauro Lima</a> on <a href="https://unsplash.com/photos/a-close-up-of-a-cat-laying-on-a-bed-m5aH5J9kw28?utm_source=wren&amp;utm_medium=referral">Unsplash</a>. Research claims always link their sources, so check them. Updated __UPDATED__.</footer>
 
+<script src="assets/mishti.js"></script>
 <script>
 (() => {
 "use strict";
-const SHEET = __CAT__;
-const FW = SHEET.frame[0], FH = SHEET.frame[1];
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const store = { get() { try { return JSON.parse(localStorage.getItem("mishti-cartoon") || "{}"); } catch (e) { return {}; } },
+  set(v) { try { localStorage.setItem("mishti-cartoon", JSON.stringify(v)); } catch (e) {} } };
 
-// ---------------------------------------------------------------- tiny mat4 (column-major, like WebGL)
-const M = {
-  persp(fov, asp, n, f) { const t = 1 / Math.tan(fov / 2), r = 1 / (n - f); return [t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) * r, -1, 0, 0, 2 * f * n * r, 0]; },
-  look(e, c) {
-    let z = [e[0] - c[0], e[1] - c[1], e[2] - c[2]]; const zl = Math.hypot(...z); z = z.map((v) => v / zl);
-    let x = [z[2], 0, -z[0]]; const xl = Math.hypot(...x) || 1; x = x.map((v) => v / xl);           // up = +Y
-    const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
-    return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
-      -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1]; },
-  mul(a, b) { const o = new Array(16);
-    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; },
-  model(tx, ty, tz, ry, s, rx = 0) { const c = Math.cos(ry), n = Math.sin(ry), cx = Math.cos(rx), sx = Math.sin(rx);
-    return [c * s, 0, -n * s, 0, n * sx * s, cx * s, c * sx * s, 0, n * cx * s, -sx * s, c * cx * s, 0, tx, ty, tz, 1]; },
-  xf(m, p) { const [x, y, z] = p, w = m[3] * x + m[7] * y + m[11] * z + m[15];
-    return [(m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w, 0, w]; },
-};
+// ---------------------------------------------------------------- the cat
+const SCARVES = { Teal: "#2FB8A6", Coral: "#FF7A6B", Butter: "#F7C948", Plum: "#9B6BD6", Sky: "#5AA9F0" };
+const cfg = Object.assign({ fur: "Ginger", eyes: "Green", scarf: "Teal" }, store.get());
+const colorsOf = (c) => ({ fur: c.fur, eyes: c.eyes, scarf: SCARVES[c.scarf] || SCARVES.Teal });
+const cat = Mishti.create($("cat"), colorsOf(cfg));
+const gateCat = Mishti.create($("gateCat"), colorsOf(cfg)); gateCat.pose("sleep");
+let userPose = null;              // pose chosen in the atelier wins while you're there
 
-// ---------------------------------------------------------------- voxelise Mishti's sprite
-const img = new Image(); img.src = "assets/cat/sheet.png";
-const FURS = { Ginger: ["#F2A541", "#D9822B", "#FBD08A"], Snow: ["#EEF1F6", "#C7CEDB", "#FFFFFF"], Midnight: ["#4A4D6A", "#2C2E45", "#7A7EA2"],
-  Calico: ["#E9C08B", "#C46A3A", "#FFF1DC"], Rose: ["#F2A7B8", "#D9778E", "#FFD6DF"] };
-const SCARVES = { Teal: "#2FB8A6", Ruby: "#E0464E", Gold: "#F2C641", Violet: "#8C6BF2", Sky: "#5CB8F2" };
-const cfg = { fur: "Ginger", scarf: "Teal", pose: "sit" };
-try { Object.assign(cfg, JSON.parse(localStorage.getItem("mishti3d") || "{}")); } catch (e) { /* storage blocked */ }
-let pixels = null, sheetW = 0;
-function grab() { if (pixels) return; const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
-  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0); pixels = g.getImageData(0, 0, c.width, c.height).data; sheetW = c.width; }
-const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
-function hsl(r, g, b) { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; let h = 0, s = 0;
-  if (mx !== mn) { const d = mx - mn; s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn); h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; }
-  return [h, s, l]; }
-function recolor(r, g, b) {
-  const [h, s, l] = hsl(r, g, b), fur = FURS[cfg.fur] || FURS.Ginger;
-  if (s > .3 && h > 12 && h < 52) return hex(l > .66 ? fur[2] : l > .5 ? fur[0] : fur[1]);
-  if (s > .22 && h >= 150 && h < 270) { const c = hex(SCARVES[cfg.scarf] || SCARVES.Teal), k = .6 + l; return c.map((v) => clamp(v * k)); }
-  return [r, g, b];
+// ---------------------------------------------------------------- sound (tiny synth, off until asked)
+let ac = null, soundOn = false;
+function tone(f0, f1, dur, type = "sine", vol = .12) {
+  if (!soundOn) return; ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+  const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .03); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + .05);
 }
-const cache = {};
-function voxels(anim) {
-  const key = anim + cfg.fur + cfg.scarf; if (cache[key]) return cache[key];
-  grab(); const fr = (SHEET.animations[anim] || SHEET.animations.sit)[0].i, ox = fr * FW;
-  const on = (x, y) => x >= 0 && y >= 0 && x < FW && y < FH && pixels[(y * sheetW + ox + x) * 4 + 3] > 40;
-  const d = new Array(FW * FH).fill(0);
-  for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) if (on(x, y)) d[y * FW + x] = 99;
-  const at = (x, y) => (x < 0 || y < 0 || x >= FW || y >= FH ? 0 : d[y * FW + x]);
-  for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) { const i = y * FW + x; if (d[i]) d[i] = Math.min(d[i], at(x - 1, y) + 1, at(x, y - 1) + 1); }
-  for (let y = FH - 1; y >= 0; y--) for (let x = FW - 1; x >= 0; x--) { const i = y * FW + x; if (d[i]) d[i] = Math.min(d[i], at(x + 1, y) + 1, at(x, y + 1) + 1); }
-  const dep = (x, y) => Math.min(4, Math.ceil(at(x, y) * .9));
-  const out = [];
-  for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
-    if (!at(x, y)) continue; const D = dep(x, y), p = (y * sheetW + ox + x) * 4;
-    const col = recolor(pixels[p] / 255, pixels[p + 1] / 255, pixels[p + 2] / 255);
-    for (let z = -D + 1; z <= D - 1; z++) {
-      const shell = Math.abs(z) === D - 1 || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => dep(x + a, y + b) - 1 < Math.abs(z));
-      if (shell) out.push({ x: x - FW / 2, y: FH - y - 2, z, r: col[0], g: col[1], b: col[2] });
-    }
-  }
-  out.sort((a, b) => a.y - b.y || a.x - b.x || a.z - b.z);
-  return (cache[key] = out);
-}
-function laptop() {
-  const v = [];
-  for (let x = -26; x <= 26; x++) for (let z = -15; z <= 14; z++) { const k = (x % 3 === 0 || z % 3 === 0) ? .15 : .24; v.push({ x, y: -1.5, z, r: k, g: k * .95, b: k * 1.4, e: 0 }); }
-  for (let x = -26; x <= 26; x++) for (let y = -1; y <= 30; y++) {
-    const edge = x === -26 || x === 26 || y === -1 || y === 30;
-    const line = !edge && y % 3 === 0 && x > -22 && x < -22 + ((y * 37) % 34) + 6;
-    const c = edge ? [.22, .2, .3] : line ? [.62, .4, .2] : [.1, .09, .2];
-    v.push({ x, y, z: -16, r: c[0], g: c[1], b: c[2], e: line ? .55 : edge ? 0 : .35 });
-  }
-  return v;
-}
-
-// ---------------------------------------------------------------- WebGL2 renderer for instanced cubes
-const cv = $("gl");
-let gl = null; try { gl = cv.getContext("webgl2", { antialias: true, alpha: true }); } catch (e) { gl = null; }
-let R = null;
-if (gl) {
-  try {
-    const vs = `#version 300 es
-    layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec4 iPos; layout(location=3) in vec4 iCol;
-    uniform mat4 uVP, uModel; uniform vec3 uTint; out vec3 vCol; out vec3 vNor; out float vEm; out float vDepth;
-    void main(){ vec4 w = uModel * vec4(iPos.xyz + aPos * iPos.w, 1.0); gl_Position = uVP * w;
-      vNor = mat3(uModel) * aNor; vCol = iCol.rgb * uTint; vEm = iCol.a; vDepth = gl_Position.w; }`;
-    const fs = `#version 300 es
-    precision highp float; in vec3 vCol; in vec3 vNor; in float vEm; in float vDepth; uniform vec3 uFog; uniform float uFar; out vec4 o;
-    void main(){ vec3 n = normalize(vNor); float key = max(dot(n, normalize(vec3(.5,.8,.6))), 0.0); float moon = max(dot(n, normalize(vec3(-.7,.35,-.5))), 0.0);
-      vec3 c = vCol * (.34 + .74*key) + vec3(.35,.45,.75) * moon * .4 * vCol + vCol * vEm * .85;
-      float f = smoothstep(uFar*.3, uFar, vDepth); o = vec4(mix(c, uFog, f*.85), 1.0); }`;
-    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
-    const prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-    const U = (n) => gl.getUniformLocation(prog, n);
-    const P = [], N = [];
-    for (const f of [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]]) {
-      const [a, b] = f[0] ? [[0, 1, 0], [0, 0, 1]] : f[1] ? [[1, 0, 0], [0, 0, 1]] : [[1, 0, 0], [0, 1, 0]];
-      for (const [s, t] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) { for (let i = 0; i < 3; i++) P.push(f[i] * .5 + a[i] * s * .5 + b[i] * t * .5); N.push(...f); } }
-    const mesh = (max) => { const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-      const pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-      const nb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, nb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(N), gl.STATIC_DRAW); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
-      const ib = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ib); gl.bufferData(gl.ARRAY_BUFFER, max * 32, gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(2, 1);
-      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(3, 1);
-      gl.bindVertexArray(null); return { vao, ib, n: 0, data: new Float32Array(max * 8) }; };
-    R = { prog, u: { vp: U("uVP"), model: U("uModel"), tint: U("uTint"), fog: U("uFog"), far: U("uFar") }, mesh };
-  } catch (e) { console.warn("WebGL2 unavailable, showing the 2D cat", e); R = null; }
-}
-
-// ---------------------------------------------------------------- morphing voxel cat
-const MAX = 8000;
-const cat = { cur: [], from: [], to: [], t0: 0, dur: 950, pose: "", burst: 1 };
-function setPose(anim, burst = 1) {
-  const next = voxels(anim);
-  cat.from = cat.cur.length ? cat.cur.map((v) => ({ ...v })) : next.map((v) => ({ ...v, y: v.y + 70 }));
-  cat.to = next; cat.t0 = performance.now(); cat.pose = anim; cat.burst = reduce ? 0 : burst; cat.dur = reduce ? 1 : 950;
-}
-function stepCat(now) {
-  const k = clamp((now - cat.t0) / cat.dur);
-  if (k >= 1) { cat.cur = cat.to; return cat.to; }
-  const n = Math.max(cat.from.length, cat.to.length), out = [];
-  for (let i = 0; i < n; i++) {
-    const live = i < cat.to.length;
-    const a = cat.from[Math.min(i, cat.from.length - 1)], b = cat.to[Math.min(i, cat.to.length - 1)];
-    const kk = ease(clamp(k * 1.4 - (i / n) * .4)), lift = cat.burst * Math.sin(kk * Math.PI) * (5 + (i % 7)), ang = i * 2.399;
-    out.push({ x: lerp(a.x, b.x, kk) + Math.cos(ang) * lift * .6, y: lerp(a.y, b.y, kk) + lift * .5, z: lerp(a.z, b.z, kk) + Math.sin(ang) * lift * .6,
-      r: lerp(a.r, b.r, kk), g: lerp(a.g, b.g, kk), b: lerp(a.b, b.b, kk), s: live ? 1 : 1 - kk });
-  }
-  cat.cur = out.slice(0, cat.to.length);
-  return out;
-}
-function upload(m, list) { const d = m.data; let n = 0;
-  for (const v of list) { if (n >= MAX) break; const o = n * 8;
-    d[o] = v.x; d[o + 1] = v.y; d[o + 2] = v.z; d[o + 3] = .96 * (v.s ?? 1); d[o + 4] = v.r; d[o + 5] = v.g; d[o + 6] = v.b; d[o + 7] = v.e || 0; n++; }
-  gl.bindBuffer(gl.ARRAY_BUFFER, m.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d, 0, n * 8); m.n = n; }
-
-// ---------------------------------------------------------------- chapters, camera, hotspots
-const CH = [...document.querySelectorAll("section.chap")];
-// at = what the camera looks at; off = where on screen she sits [x, y] in NDC (desktop, then phone): beside the text, never under it
-const CAM = {
-  hero: { eye: [0, 26, 118], at: [0, 14, 0], fov: 38, pose: "sleep", off: [.4, -.02], offM: [0, .36] },
-  statement: { eye: [-70, 30, 72], at: [0, 14, 0], fov: 36, pose: "sit", off: [-.42, 0], offM: [0, .4] },
-  features: { eye: [46, 24, 72], at: [0, 14, 0], fov: 36, pose: "sit", off: [.48, 0], offM: [0, .5] },
-  pounce: { eye: [0, 16, 92], at: [0, 14, 0], fov: 40, pose: "alert", off: [0, 0], offM: [0, .05] },
-  team: { eye: [0, 128, 150], at: [0, 4, 0], fov: 40, pose: "work", off: [.36, -.05], offM: [0, .3] },
-  atelier: { eye: [-30, 20, 70], at: [0, 14, 0], fov: 34, pose: null, off: [.42, 0], offM: [0, .42] },
-  spec: { eye: [-60, 40, 92], at: [0, 12, 0], fov: 36, pose: "groom", off: [-.5, -.05], offM: [0, .5] },
-  install: { eye: [52, 28, 124], at: [0, 14, 0], fov: 36, pose: "happy", off: [.6, .05], offM: [0, .56] },
-};
-const SPOT_CAM = { head: { eye: [52, 38, 92], at: [4, 18, 0], pose: "work" }, paw: { eye: [-26, 12, 98], at: [4, 10, 0], pose: "bat" },
-  eye: { eye: [22, 28, 84], at: [6, 18, 0], pose: "alert" }, tail: { eye: [-84, 20, 66], at: [-6, 12, 0], pose: "happy" }, desk: { eye: [28, 48, 112], at: [-2, 12, -8], pose: "work" } };
-const SPOT_POS = { head: [5, 25, 4], paw: [6, 2, 5], eye: [9, 23, 5], tail: [-15, 8, 0], desk: [-14, 18, -16] };
-function chapterState() { const mid = innerHeight * .5; let idx = 0, p = 0;
-  CH.forEach((s, i) => { const r = s.getBoundingClientRect(); if (r.top <= mid) { idx = i; p = clamp((mid - r.top) / r.height); } }); return { idx, p }; }
-
-const feat = [...document.querySelectorAll("#featList li")], spotEls = {};
-Object.keys(SPOT_POS).forEach((k, i) => { const b = document.createElement("button"); b.className = "spot"; b.type = "button"; b.textContent = ["I", "II", "III", "IV", "V"][i];
-  b.setAttribute("aria-label", feat.find((l) => l.dataset.spot === k).querySelector(".n").textContent); b.onclick = () => pickSpot(k, true); $("spots").appendChild(b); spotEls[k] = b; });
-let activeSpot = "head", spotManual = -1e9;
-function pickSpot(k, manual) { if (manual) spotManual = performance.now(); if (k === activeSpot && !manual) return; activeSpot = k;
-  feat.forEach((l) => l.classList.toggle("on", l.dataset.spot === k)); Object.entries(spotEls).forEach(([kk, b]) => b.classList.toggle("on", kk === k)); }
-feat.forEach((l) => l.querySelector("button").addEventListener("click", () => pickSpot(l.dataset.spot, true)));
-activeSpot = ""; pickSpot("head");
-
-let crackLens = [], cracked = false;
-function buildCrack() { const svg = $("crack"), w = innerWidth, h = innerHeight, cx = w * .5, cy = h * .46;
-  let seed = 11; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280; let html = "";
-  for (let k = 0; k < 15; k++) { const ang = k / 15 * Math.PI * 2 + rnd() * .35; let d = `M${cx} ${cy}`; const len = Math.max(w, h) * (.3 + rnd() * .5);
-    for (let s = 1; s <= 7; s++) { const r = len * s / 7, a = ang + (rnd() - .5) * .3; d += ` L${(cx + Math.cos(a) * r).toFixed(1)} ${(cy + Math.sin(a) * r).toFixed(1)}`; }
-    html += `<path d="${d}" stroke-width="${(1 + rnd() * 2.2).toFixed(1)}"/>`; }
-  for (let ring = 1; ring <= 2; ring++) { let d = ""; for (let k = 0; k <= 16; k++) { const a = k / 16 * Math.PI * 2, r = 44 * ring * (.85 + rnd() * .3);
-    d += (k ? " L" : "M") + (cx + Math.cos(a) * r).toFixed(1) + " " + (cy + Math.sin(a) * r).toFixed(1); } html += `<path d="${d}" stroke-width="1.4"/>`; }
-  svg.innerHTML = html; crackLens = [...svg.children].map((p) => { const L = p.getTotalLength(); p.style.strokeDasharray = L; p.style.strokeDashoffset = L; return L; }); }
-
-// ---------------------------------------------------------------- sound: synthesised, off until asked
-let ac = null, pad = null;
-const soundOn = () => $("snd").getAttribute("aria-pressed") === "true";
-function audio(on) {
-  if (!on) { if (pad) pad.gain.setTargetAtTime(0, ac.currentTime, .3); $("snd").setAttribute("aria-pressed", "false"); return; }
-  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
-  if (!pad) { const g = ac.createGain(); g.gain.value = 0; const f = ac.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 650;
-    [110, 164.8, 220.5].forEach((hz, i) => { const o = ac.createOscillator(); o.type = i ? "sine" : "triangle"; o.frequency.value = hz; o.detune.value = i * 7; o.connect(f); o.start(); });
-    f.connect(g); g.connect(ac.destination); pad = g; }
-  pad.gain.setTargetAtTime(.035, ac.currentTime, .8); $("snd").setAttribute("aria-pressed", "true");
-}
-function mew() { if (!ac || !soundOn()) return; const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
-  o.type = "triangle"; o.frequency.setValueAtTime(620, t); o.frequency.linearRampToValueAtTime(1150, t + .12); o.frequency.exponentialRampToValueAtTime(520, t + .42);
-  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.1, t + .04); g.gain.exponentialRampToValueAtTime(.001, t + .5); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + .55); }
-function crackSound() { if (!ac || !soundOn()) return; const t = ac.currentTime, len = ac.sampleRate * .5, b = ac.createBuffer(1, len, ac.sampleRate), d = b.getChannelData(0);
+const meow = () => { tone(520, 880, .18, "triangle", .1); setTimeout(() => tone(880, 420, .32, "triangle", .1), 170); };
+function crackSound() {
+  if (!soundOn) return; ac = ac || new AudioContext();
+  const len = ac.sampleRate * .5, b = ac.createBuffer(1, len, ac.sampleRate), d = b.getChannelData(0);
   for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
-  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = b; f.type = "highpass"; f.frequency.value = 1800; g.gain.value = .3; s.connect(f); f.connect(g); g.connect(ac.destination); s.start(t);
-  const o = ac.createOscillator(), og = ac.createGain(); o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(40, t + .3);
-  og.gain.setValueAtTime(.3, t); og.gain.exponentialRampToValueAtTime(.001, t + .35); o.connect(og); og.connect(ac.destination); o.start(t); o.stop(t + .4); }
-$("snd").onclick = () => audio(!soundOn());
+  const s = ac.createBufferSource(), g = ac.createGain(); g.gain.value = .35; s.buffer = b; s.connect(g).connect(ac.destination); s.start();
+  tone(140, 40, .4, "square", .12);
+}
+function setSound(on) { soundOn = on; $("snd").setAttribute("aria-pressed", String(on)); if (on) { ac = ac || new AudioContext(); ac.resume(); } }
+$("snd").onclick = () => setSound(!soundOn);
 $("crtBtn").onclick = () => { const on = document.body.classList.toggle("crt"); $("crtBtn").setAttribute("aria-pressed", String(on)); };
 
-// ---------------------------------------------------------------- stars + clock + atelier
-const st = $("stars"), sg = st.getContext("2d"); let starList = [];
-function stars() { st.width = innerWidth * devicePixelRatio; st.height = innerHeight * devicePixelRatio;
-  starList = Array.from({ length: Math.round(innerWidth * innerHeight / 5200) }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.4 + .3, p: Math.random() * 6.28, d: Math.random() })); }
-function drawStars(now) { sg.clearRect(0, 0, st.width, st.height);
-  for (const s of starList) { const y = ((s.y - scrollY * .00004 * (s.d + .2)) % 1 + 1) % 1, a = .3 + .45 * Math.sin(now / 900 + s.p);
-    sg.fillStyle = `rgba(230,228,255,${a.toFixed(2)})`; sg.fillRect(s.x * st.width, y * st.height, s.r * devicePixelRatio, s.r * devicePixelRatio); } }
-const HOURS = CH.map((s) => +s.dataset.hour);
-CH.forEach((s, i) => { const t = document.createElement("span"); t.className = "t"; t.style.top = (i / (CH.length - 1)) * 100 + "%";
-  t.textContent = String(HOURS[i]).padStart(2, "0") + "h  " + s.dataset.label; $("clockTicks").appendChild(t); });
+// ---------------------------------------------------------------- gate
+let ready = false;
+const img = $("photo").querySelector("img");
+let pct = 0; const pctTimer = setInterval(() => { pct = Math.min(pct + 3 + Math.random() * 6, ready ? 100 : 92); $("pct").textContent = Math.round(pct) + "%"; if (pct >= 100) { clearInterval(pctTimer); $("gate").classList.add("ready"); } }, 70);
+const loaded = () => { ready = true; };
+if (img.complete) loaded(); else { img.addEventListener("load", loaded); img.addEventListener("error", loaded); }
+setTimeout(loaded, 3500);
+function enter(withSound) {
+  if (withSound) setSound(true);
+  gateCat.pose("happy"); meow();
+  setTimeout(() => { $("gate").classList.add("out"); document.body.classList.remove("gated"); $("main").focus({ preventScroll: true }); }, reduce ? 0 : 450);
+}
+$("wakeSound").onclick = () => enter(true);
+$("wakeQuiet").onclick = () => enter(false);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("gate").classList.contains("out")) enter(false); });
 
-function swatches(el, map, key, nameEl) { Object.entries(map).forEach(([name, c]) => {
-  const l = document.createElement("label"), inp = document.createElement("input"), sp = document.createElement("span");
-  inp.type = "radio"; inp.name = key; inp.value = name; inp.checked = cfg[key] === name; inp.setAttribute("aria-label", name); sp.style.background = Array.isArray(c) ? c[0] : c;
-  l.append(inp, sp); el.appendChild(l); inp.onchange = () => { cfg[key] = name; nameEl.textContent = name; save(); if (R) setPose(cat.pose, .5); }; });
-  nameEl.textContent = cfg[key]; }
-swatches($("fur"), FURS, "fur", $("furName")); swatches($("scarf"), SCARVES, "scarf", $("scarfName"));
-[["sit", "Sit"], ["sleep", "Nap"], ["groom", "Groom"], ["happy", "Happy"], ["bat", "Play"], ["work", "Code"]].forEach(([k, label]) => {
-  const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.setAttribute("aria-pressed", String(cfg.pose === k));
-  b.onclick = () => { cfg.pose = k; save(); [...$("poses").children].forEach((x) => x.setAttribute("aria-pressed", String(x === b))); lastPose = ""; mew(); }; $("poses").appendChild(b); });
-function save() { try { localStorage.setItem("mishti3d", JSON.stringify(cfg)); } catch (e) { /* ignore */ } }
-$("copyCfg").onclick = async () => { const txt = JSON.stringify({ style: "pixel", character: "mishti", accent: (FURS[cfg.fur] || FURS.Ginger)[0], fur: cfg.fur, scarf: cfg.scarf });
-  try { await navigator.clipboard.writeText(txt); $("copyNote").textContent = "Copied. Paste it into Wren's Customize page."; } catch (e) { $("copyNote").textContent = txt; } };
-let drag = null, userYaw = 0, curChap = "hero";
-cv.addEventListener("pointerdown", (e) => { if (curChap === "atelier") { drag = { x: e.clientX, yaw: userYaw }; cv.setPointerCapture(e.pointerId); } });
-cv.addEventListener("pointermove", (e) => { if (drag) userYaw = drag.yaw + (e.clientX - drag.x) / 150; });
-cv.addEventListener("pointerup", () => { drag = null; });
-const look = { x: 0, y: 0 };
-addEventListener("pointermove", (e) => { look.x = e.clientX / innerWidth - .5; look.y = e.clientY / innerHeight - .5; });
-document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(b.parentElement.querySelector("code").textContent); b.textContent = "Copied"; } catch (e) { b.textContent = "Select it"; }
-  setTimeout(() => (b.textContent = "Copy"), 1500); }));
+// ---------------------------------------------------------------- stars
+const sc = $("stars"), sx = sc.getContext("2d"); let stars = [];
+function sizeStars() { sc.width = innerWidth * devicePixelRatio; sc.height = innerHeight * devicePixelRatio; stars = Array.from({ length: 140 }, () => [Math.random(), Math.random(), Math.random() * 1.4 + .3, Math.random() * 6]); }
+sizeStars(); addEventListener("resize", sizeStars);
 
-// team beams projected from 3D into an SVG overlay
-const beamSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); beamSvg.setAttribute("aria-hidden", "true");
-Object.assign(beamSvg.style, { position: "fixed", inset: "0", width: "100%", height: "100%", zIndex: 15, pointerEvents: "none" }); document.body.appendChild(beamSvg);
+// ---------------------------------------------------------------- where Mishti stands in each chapter
+// x,y = centre of her window as % of the viewport, s = scale, w = window opacity
+const SHOTS = {
+  wake:    { x: 76, y: 70, s: .6, o: 0, w: 1, pose: "sleep" },
+  hour:    { x: 27, y: 56, s: 1, o: 1, w: 1, pose: "sit" },
+  features:{ x: 72, y: 54, s: 1.05, o: 1, w: 1, pose: "work" },
+  pounce:  { x: 50, y: 52, s: 1, o: 1, w: 0, pose: "alert" },
+  team:    { x: 74, y: 52, s: .78, o: 1, w: 0, pose: "sit" },
+  atelier: { x: 72, y: 54, s: 1.1, o: 1, w: 1, pose: "sit" },
+  spec:    { x: 26, y: 58, s: .85, o: 1, w: 1, pose: "groom" },
+  install: { x: 80, y: 62, s: .78, o: 1, w: 1, pose: "sleep" },
+};
+const MOBILE = { x: 78, y: 11, s: .55 };   // phones: she sits up in the corner, out of the text
+const secs = [...document.querySelectorAll("section.chap")];
+let anchors = [];
+function measure() {
+  anchors = [];
+  secs.forEach((s) => {
+    const top = s.offsetTop, h = s.offsetHeight, vh = innerHeight;
+    anchors.push({ at: top, id: s.id, shot: SHOTS[s.id] });
+    if (h > vh * 1.3) anchors.push({ at: top + h - vh, id: s.id, shot: SHOTS[s.id], end: true });
+  });
+}
+measure(); addEventListener("resize", measure); addEventListener("load", measure);
+
+// ---------------------------------------------------------------- features list follows the scroll
+const feats = [...document.querySelectorAll("#featList li")];
+let featIdx = 0;
+function setFeat(i) { featIdx = i; feats.forEach((li, j) => li.classList.toggle("on", j === i)); }
+feats.forEach((li, i) => li.querySelector("button").addEventListener("click", () => { setFeat(i); cat.pose(li.dataset.pose); meow(); }));
+setFeat(0);
+
+// ---------------------------------------------------------------- crack
+let cracked = false;
+function crack() {
+  cracked = true; const W = innerWidth, H = innerHeight, cx = W / 2, cy = H * .48, svg = $("crack");
+  let d = "";
+  for (let k = 0; k < 11; k++) {
+    let a = k / 11 * Math.PI * 2 + Math.random() * .4, x = cx, y = cy, path = `M${x} ${y}`;
+    const len = Math.max(W, H) * (.25 + Math.random() * .45);
+    for (let r = 0; r < len; r += 28 + Math.random() * 40) { a += (Math.random() - .5) * .5; x += Math.cos(a) * 40; y += Math.sin(a) * 40; path += ` L${x.toFixed(1)} ${y.toFixed(1)}`; }
+    d += `<path d="${path}" stroke-width="${(Math.random() * 1.8 + 1).toFixed(1)}" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/>`;
+  }
+  d += `<circle cx="${cx}" cy="${cy}" r="26" fill="none" stroke="#CFE3FF" stroke-width="2" opacity=".8"/>`;
+  svg.innerHTML = d;
+  requestAnimationFrame(() => svg.querySelectorAll("path").forEach((p, i) => { p.style.transition = `stroke-dashoffset ${reduce ? 0 : .5 + i * .03}s ease-out`; p.style.strokeDashoffset = 0; }));
+  if (!reduce) { document.body.classList.remove("shake"); void document.body.offsetWidth; document.body.classList.add("shake"); $("flash").animate([{ opacity: .7 }, { opacity: 0 }], 380); }
+  crackSound();
+}
+function uncrack() { cracked = false; $("crack").innerHTML = ""; }
+
+// ---------------------------------------------------------------- team: Mishti's friends
+const TEAM = [
+  { name: "Asha", role: "frontend", fur: "Tabby", scarf: "#FF7A6B", eyes: "Blue", x: 58, y: 30, mx: 14 },
+  { name: "Ravi", role: "backend", fur: "Midnight", scarf: "#F7C948", eyes: "Amber", x: 90, y: 34, mx: 38 },
+  { name: "Meera", role: "ML", fur: "Calico", scarf: "#9B6BD6", eyes: "Green", x: 60, y: 78, mx: 86 },
+];
+const friends = TEAM.map((t) => {
+  const el = document.createElement("div"); el.className = "friend"; el.dataset.x = t.x; el.dataset.y = t.y; el.dataset.mx = t.mx; el.style.left = t.x + "%"; el.style.top = t.y + "%";
+  el.innerHTML = `<div class="c"></div><span class="tag">${t.name}<small>${t.role}</small></span>`; $("friends").appendChild(el);
+  const m = Mishti.create(el.querySelector(".c"), { fur: t.fur, eyes: t.eyes, scarf: t.scarf }); return { el, m };
+});
+const toasts = [["Asha frontend, Ravi backend, Meera ML, Kiran pitch", ""], ["Ravi renamed POST /score to /rate", "red"], ["Mishti told Asha. Contract updated, tests green", "green"]];
+
+// ---------------------------------------------------------------- clock
+const ticks = secs.map((s) => +s.dataset.hour);
+$("clockTicks").innerHTML = secs.map((s, i) => `<span class="t" style="top:${i / (secs.length - 1) * 100}%">${s.dataset.label}</span>`).join("");
+const tickEls = [...document.querySelectorAll("#clockTicks .t")];
 
 // ---------------------------------------------------------------- main loop
-const camS = { eye: [...CAM.hero.eye], at: [...CAM.hero.at], fov: 38, off: [.4, 0] };
-let lastPose = "", catMesh = null, deskMesh = null;
-const TEAM_R = 52;
+let px = 0, py = 0;
+addEventListener("pointermove", (e) => { px = e.clientX; py = e.clientY; }, { passive: true });
+let lastPose = "", lastToast = -1, currentId = "wake";
 function frame(now) {
   requestAnimationFrame(frame);
-  const W = innerWidth, H = innerHeight, { idx, p } = chapterState(); curChap = CH[idx].dataset.cam;
-  let K = { ...CAM[curChap] }, catX = 0, catY = 0, catZ = 0, catRy = .35 + look.x * .5, catRx = look.y * .08, scale = 1;
-  if (curChap === "hero") K.eye = [Math.sin(now / 6000) * 30, 26 + p * 10, 118 - p * 30];
-  if (curChap === "statement") catRy = -.4 + p * .8;
-  if (curChap === "features") { if (now - spotManual > 5000) pickSpot(feat[Math.min(feat.length - 1, Math.floor(p * feat.length))].dataset.spot, false);
-    const S = SPOT_CAM[activeSpot]; K = { ...K, eye: S.eye, at: S.at, pose: S.pose }; catRy = .25; }
-  if (curChap === "pounce") {
-    const j = clamp((p - .12) / .36); K.pose = j > 0 ? "jump" : "alert";
-    catZ = Math.pow(j, 2.2) * 96; catY = Math.sin(j * Math.PI) * 10; catRy = 0; catRx = -j * .4;
-    const hit = j >= 1; $("pounceCopy").style.opacity = hit ? clamp((p - .5) * 5) : 0;
-    const ck = clamp((p - .48) / .2); [...$("crack").children].forEach((el, i) => (el.style.strokeDashoffset = crackLens[i] * (1 - ck)));
-    $("flash").style.opacity = reduce ? 0 : (p > .48 && p < .56 ? .8 * (1 - (p - .48) / .08) : 0);
-    if (hit && !cracked) { cracked = true; if (!reduce) { document.body.classList.remove("shake"); void document.body.offsetWidth; document.body.classList.add("shake"); navigator.vibrate?.(70); } crackSound(); }
-    if (p < .42) cracked = false; if (j >= .97) scale = 0;
-  } else { [...$("crack").children].forEach((el, i) => (el.style.strokeDashoffset = crackLens[i])); $("flash").style.opacity = 0; $("pounceCopy").style.opacity = 0; }
-  if (curChap === "atelier") catRy = userYaw + .35 + Math.sin(now / 2400) * .08;
-  if (curChap === "team") { const t = $("toast");
-    if (p < .3) { t.className = "toast"; t.textContent = "Asha frontend, Ravi backend, Meera ML, Kiran pitch"; }
-    else if (p < .55) { t.className = "toast red"; t.textContent = "Ravi renamed GET /api/reports. Asha's listReports() will break."; }
-    else if (p < .78) { t.className = "toast green"; t.textContent = "Told Ravi and Asha. Old route kept as an alias, client updated."; }
-    else { t.className = "toast"; t.textContent = "Asha wants comments: new tasks for Ravi (API) and Asha (UI)."; } }
-  const pose = K.pose === null ? cfg.pose : K.pose;
-  // clock
-  const hours = HOURS[idx] + (HOURS[Math.min(idx + 1, HOURS.length - 1)] - HOURS[idx]) * p;
-  $("clockRead").textContent = String(Math.floor(hours)).padStart(2, "0") + ":" + String(Math.floor((hours % 1) * 60)).padStart(2, "0");
-  const y = Math.min(100, (idx + p) / (CH.length - 1) * 100); $("clockFill").style.height = y + "%"; $("clockNow").style.top = y + "%";
-  [...$("clockTicks").children].forEach((t, i) => t.classList.toggle("on", i === idx));
-  drawStars(now);
-  if (!R) { fallback(pose || "sit"); return; }
-  if (pose !== lastPose) { lastPose = pose; setPose(SHEET.animations[pose] ? pose : "sit", pose === "jump" ? .2 : 1); if (pose === "happy" || pose === "alert") mew(); }
-  const s = reduce ? 1 : .06;
-  for (let i = 0; i < 3; i++) { camS.eye[i] = lerp(camS.eye[i], K.eye[i], s); camS.at[i] = lerp(camS.at[i], K.at[i], s); }
-  camS.fov = lerp(camS.fov, K.fov || 36, s);
-  const narrow = W < 720, off = narrow ? (K.offM || [0, .35]) : (K.off || [0, 0]);
-  for (let i = 0; i < 2; i++) camS.off[i] = lerp(camS.off[i], off[i], s);
-  const dpr = Math.min(2, devicePixelRatio || 1);
-  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
-  gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.useProgram(R.prog);
-  // phones: pull the camera back so she fits above the text; then shift the whole picture in screen space
-  const zoom = W < 720 ? 1.75 : W < 1100 ? 1.2 : 1, eye = camS.eye.map((v, i) => camS.at[i] + (v - camS.at[i]) * zoom);
-  const shift = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, camS.off[0], camS.off[1], 0, 1];
-  const VP = M.mul(shift, M.mul(M.persp(camS.fov * Math.PI / 180, W / H, 1, 900), M.look(eye, camS.at)));
-  gl.uniformMatrix4fv(R.u.vp, false, VP); gl.uniform3f(R.u.fog, .09, .07, .16); gl.uniform1f(R.u.far, 420);
-  if (!catMesh) { catMesh = R.mesh(MAX); deskMesh = R.mesh(4000); upload(deskMesh, laptop()); }
-  upload(catMesh, stepCat(now));
-  const bob = reduce ? 0 : Math.sin(now / 1400) * .6;
-  const drawCat = (m, t = [1, 1, 1]) => { gl.uniformMatrix4fv(R.u.model, false, m); gl.uniform3fv(R.u.tint, t); gl.bindVertexArray(catMesh.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, catMesh.n); };
-  const drawDesk = (m) => { gl.uniformMatrix4fv(R.u.model, false, m); gl.uniform3f(R.u.tint, 1, 1, 1); gl.bindVertexArray(deskMesh.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, deskMesh.n); };
-  const proj = (pt, m) => { const w = M.xf(M.mul(VP, m), pt); return [(w[0] * .5 + .5) * W, (1 - (w[1] * .5 + .5)) * H, w[3]]; };
-  if (curChap === "team") {
-    const broken = p > .3 && p < .55, fixed = p >= .55 && p < .78; let html = ""; const c = proj([0, 18, 0], M.model(0, 0, 0, 0, 1));
-    for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI * 2 + .6, x = Math.cos(a) * TEAM_R, z = Math.sin(a) * TEAM_R, ry = -a + Math.PI / 2;
-      drawDesk(M.model(x, -2, z, ry, .55)); drawCat(M.model(x, 0, z + 2, ry, .55), i === 1 && broken ? [1.3, .55, .5] : [1, 1, 1]);
-      const e = proj([x, 14, z], M.model(0, 0, 0, 0, 1)), bad = (i === 1 || i === 0) && broken, good = i === 1 && fixed;
-      html += `<line x1="${c[0]}" y1="${c[1]}" x2="${e[0]}" y2="${e[1]}" stroke="${bad ? "#FF6B5E" : good ? "#8BE3B0" : "#CFE3FF"}" stroke-width="${bad ? 3 : 1.6}" ${bad || good ? "" : 'stroke-dasharray="6 7"'} opacity=".9"/>`; }
-    drawCat(M.model(0, 2 + bob, 0, now / 2000, .8)); beamSvg.innerHTML = html;
-  } else {
-    if (beamSvg.innerHTML) beamSvg.innerHTML = "";
-    if (curChap !== "pounce") drawDesk(M.model(0, 0, 0, .35 + (curChap === "atelier" ? userYaw : 0), 1));
-    if (scale > 0) drawCat(M.model(catX, catY + bob, catZ, catRy, scale, catRx));
-  }
-  const showSpots = curChap === "features", m0 = M.model(0, bob, 0, .25, 1);
-  Object.entries(SPOT_POS).forEach(([k, pos]) => { const [sx, sy, w] = proj(pos, m0), b = spotEls[k];
-    const vis = showSpots && w > 0 && sx > 40 && sx < W - 40 && sy > 70 && sy < H - 40; b.classList.toggle("show", vis); b.style.left = sx + "px"; b.style.top = sy + "px"; });
+  const y = scrollY, vh = innerHeight, mob = innerWidth < 720;
+  // stars
+  sx.clearRect(0, 0, sc.width, sc.height); sx.fillStyle = "#FFF3D6";
+  for (const s of stars) { sx.globalAlpha = .35 + .35 * Math.sin(now / 900 + s[3]); sx.fillRect(s[0] * sc.width, s[1] * sc.height, s[2] * devicePixelRatio, s[2] * devicePixelRatio); }
+  sx.globalAlpha = 1;
+  // photo fades away as you leave the hero
+  const hp = clamp(y / (vh * .8));
+  $("photo").style.opacity = 1 - hp; $("photo").style.transform = `scale(${1 + hp * .08}) translateY(${-hp * 40}px)`;
+  // find the two anchors around us
+  let i = 0; while (i < anchors.length - 1 && anchors[i + 1].at <= y) i++;
+  const A = anchors[i], B = anchors[Math.min(i + 1, anchors.length - 1)];
+  const span = Math.max(1, B.at - A.at), t = A === B ? 0 : clamp((y - A.at) / span);
+  const k = A.end || B.id === A.id ? 0 : ease(clamp((t - .35) / .65));   // hold, then glide to the next shot
+  const a = A.shot, b = B.shot;
+  let X = lerp(a.x, b.x, k), Y = lerp(a.y, b.y, k), S = lerp(a.s, b.s, k), O = lerp(a.o, b.o, k), Wd = lerp(a.w, b.w, k);
+  if (mob) { X = MOBILE.x; Y = MOBILE.y; S = Math.min(S, MOBILE.s); }
+  const id = (k > .5 ? B : A).id; currentId = id;
+  const sec = document.getElementById(id), sp = clamp((y - sec.offsetTop) / Math.max(1, sec.offsetHeight - vh));
+  let pose = (k > .5 ? b : a).pose;
+  // chapter specifics
+  if (id === "features") { const fi = Math.min(feats.length - 1, Math.floor(sp * feats.length)); if (fi !== featIdx) setFeat(fi); pose = feats[featIdx].dataset.pose; }
+  if (id === "pounce") {
+    const g = ease(clamp(sp / .7));
+    X = 50; S = lerp(mob ? .7 : 1, mob ? 2 : 2.2, g); Y = lerp(mob ? 30 : Y, mob ? 34 : 60, g); pose = sp > .25 ? "pounce" : "alert";
+    O *= 1 - .55 * clamp((sp - .55) / .2);   // she steps back behind the glass so the words read
+    if (sp > .55 && !cracked) crack();
+    $("pounceCopy").style.opacity = clamp((sp - .55) / .15);
+  } else { $("pounceCopy").style.opacity = 0; }
+  if ((id !== "pounce" || sp < .4) && cracked) uncrack();
+  const teamOn = id === "team";
+  friends.forEach((f, j) => { f.el.style.left = (mob ? f.el.dataset.mx : f.el.dataset.x) + "%"; f.el.style.top = (mob ? 15 : f.el.dataset.y) + "%";
+    f.el.classList.toggle("on", teamOn && sp > j * .18); f.m.look((px / innerWidth - .5) * 2, (py / vh - .5) * 2); });
+  if (teamOn && mob) { X = 62; Y = 12; S = .5; }
+  if (teamOn) { const ti = Math.min(2, Math.floor(sp * 3)); if (ti !== lastToast) { lastToast = ti; const el = $("toast"); el.textContent = toasts[ti][0]; el.className = "toast " + toasts[ti][1]; } pose = ["sit", "alert", "happy"][ti]; }
+  if (id === "atelier" && userPose) pose = userPose;
+  if (pose !== lastPose && pose !== cat.current) { lastPose = pose; cat.pose(pose); }
+  // place the stage (positions are the centre of her window)
+  const st = $("stage"), w = st.offsetWidth, h = st.offsetHeight;
+  st.style.opacity = O; st.style.transform = `translate(${X / 100 * innerWidth - w / 2}px,${Y / 100 * vh - h / 2}px) scale(${S})`;
+  $("window").style.opacity = Wd;
+  // eyes follow the pointer
+  const r = $("cat").getBoundingClientRect();
+  cat.look((px - (r.left + r.width / 2)) / innerWidth * 3, (py - (r.top + r.height * .35)) / vh * 3);
+  // 24-hour clock
+  const total = document.documentElement.scrollHeight - vh, pr = clamp(y / Math.max(1, total));
+  const si = secs.indexOf(sec), hour = lerp(ticks[si], ticks[Math.min(si + 1, ticks.length - 1)], sp);
+  $("clockRead").textContent = String(Math.floor(hour)).padStart(2, "0") + ":" + String(Math.floor(hour % 1 * 60)).padStart(2, "0");
+  $("clockFill").style.height = pr * 100 + "%"; $("clockNow").style.top = pr * 100 + "%";
+  tickEls.forEach((el, j) => el.classList.toggle("on", j === si));
 }
-let fb = null;
-function fallback(pose) { const c = $("fallback"); c.style.display = "block"; fb = fb || c.getContext("2d"); fb.imageSmoothingEnabled = false; fb.clearRect(0, 0, FW, FH);
-  if (img.complete && img.naturalWidth) fb.drawImage(img, (SHEET.animations[pose] || SHEET.animations.sit)[0].i * FW, 0, FW, FH, 0, 0, FW, FH); }
+requestAnimationFrame(frame);
 
-// ---------------------------------------------------------------- preloader → gate
-let loaded = 0; const bump = () => { loaded++; $("pct").textContent = Math.round(loaded / 2 * 100) + "%"; $("yarnArc").style.strokeDashoffset = 251 * (1 - loaded / 2);
-  if (loaded >= 2) $("gate").classList.add("ready"); };
-(img.complete && img.naturalWidth ? Promise.resolve() : new Promise((r) => { img.addEventListener("load", r, { once: true }); img.addEventListener("error", r, { once: true }); })).then(bump);
-Promise.race([document.fonts ? document.fonts.ready : Promise.resolve(), new Promise((r) => setTimeout(r, 2500))]).then(bump);
-function enter(sound) { if ($("gate").classList.contains("out")) return; $("gate").classList.add("out"); document.body.classList.remove("gated"); if (sound) { audio(true); setTimeout(mew, 400); } $("main").focus({ preventScroll: true }); }
-$("wakeSound").onclick = () => enter(true); $("wakeQuiet").onclick = () => enter(false);
-addEventListener("keydown", (e) => { if (e.key === "Escape") enter(false); });
-if (location.hash.length > 1) enter(false);
+$("cat").addEventListener("click", () => { cat.pet(); meow(); });
+$("cat").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cat.pet(); } });
 
-addEventListener("resize", () => { buildCrack(); stars(); });
-buildCrack(); stars();
-const start = () => requestAnimationFrame(frame);
-if (img.complete && img.naturalWidth) start(); else img.addEventListener("load", start, { once: true });
-window.__world = { chapterState, cfg, webgl: () => !!R, enter, pose: () => cat.pose, count: () => cat.to.length };
+// ---------------------------------------------------------------- atelier
+function swatches(box, entries, key, nameEl, color) {
+  box.innerHTML = entries.map(([n, c]) => `<label title="${n}"><input type="radio" name="${key}" value="${n}" ${cfg[key] === n ? "checked" : ""} aria-label="${n}"><span style="background:${color(c)}"></span></label>`).join("");
+  box.addEventListener("change", (e) => { cfg[key] = e.target.value; nameEl.textContent = cfg[key]; store.set(cfg); cat.colors(colorsOf(cfg)); gateCat.colors(colorsOf(cfg)); cat.pet(); });
+  nameEl.textContent = cfg[key];
+}
+swatches($("fur"), Object.entries(Mishti.FURS), "fur", $("furName"), (f) => `linear-gradient(135deg,${f.base} 45%,${f.patch} 46%)`);
+swatches($("eyes"), Object.entries(Mishti.EYES), "eyes", $("eyeName"), (e) => `radial-gradient(${e[0]},${e[1]})`);
+swatches($("scarf"), Object.entries(SCARVES), "scarf", $("scarfName"), (c) => c);
+const POSES = [["sit", "Sit"], ["happy", "Happy"], ["paw", "Wave"], ["groom", "Groom"], ["alert", "Crouch"], ["xray", "X-ray"], ["sleep", "Nap"]];
+$("poses").innerHTML = POSES.map(([p, n]) => `<button type="button" data-p="${p}" aria-pressed="false">${n}</button>`).join("");
+$("poses").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; userPose = b.dataset.p;
+  $("poses").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); cat.pose(userPose); lastPose = userPose; });
+$("copyCfg").onclick = async () => {
+  const text = `wren config set mascot.cat '${JSON.stringify(cfg)}'`;
+  try { await navigator.clipboard.writeText(text); $("copyNote").textContent = "Copied. Paste it in your terminal."; } catch (e) { $("copyNote").textContent = text; }
+};
+document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+  const code = b.parentElement.querySelector("code").textContent;
+  try { await navigator.clipboard.writeText(code); b.textContent = "Copied!"; } catch (e) { b.textContent = "Select it"; }
+  setTimeout(() => (b.textContent = "Copy"), 1600);
+}));
 })();
 </script>
 </body>

@@ -693,9 +693,10 @@ class Packaging(unittest.TestCase):
         self.assertNotIn("__MASCOTS__", html)
         story = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("__CAT__", story)
-        self.assertIn('"animations"', story)
-        self.assertIn("webgl2", story)              # the 3D voxel Mishti
-        self.assertIn("fallback(", story)           # and a 2D fallback when WebGL is missing
+        self.assertIn("assets/mishti.js", story)    # the cartoon Mishti
+        self.assertTrue((ROOT / "site" / "assets" / "mishti.js").exists())
+        self.assertIn("images.unsplash.com", story)  # the opening photo, credited in the footer
+        self.assertIn("unsplash.com/@limamauro23", story)
         for scene in ("wake", "hour", "features", "pounce", "team", "atelier", "spec", "install"):
             self.assertIn(f'id="{scene}"', story)
         data = json.loads((ROOT / "wren" / "data" / "mascots.json").read_text())
