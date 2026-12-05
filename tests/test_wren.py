@@ -971,8 +971,9 @@ class DebtSight(unittest.TestCase):
                      ("unsafe_deserialization", "app/core.py"), ("hardcoded_secret", "app/core.py"),
                      ("long_function", "web/util.js"), ("sql_injection_risk", "web/util.js"),
                      ("insecure_http", "web/util.js"), ("todo_marker", "app/other.py"), ("no_tests", "."),
-                     ("unpinned_dependency", "web/package.json"), ("duplication", "app/other.py")]:
+                     ("unpinned_dependency", "web/package.json")]:
             self.assertIn(want, k)
+        self.assertTrue({("duplication", "app/core.py"), ("duplication", "app/other.py")} & k)  # either copy may be "the second"
         sec = next(i for i in self.r["issues"] if i["type"] == "hardcoded_secret")
         self.assertNotIn("abcdefghijklmnop", sec["details"])        # redacted
         self.assertNotIn(("unsafe_exec", "web/util.js"), k)         # JS regex .exec() is not Python exec()

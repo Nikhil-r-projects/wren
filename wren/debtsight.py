@@ -446,8 +446,8 @@ def iter_files(root: Path):
     import fnmatch
     pats = ignore_patterns(root)
     for dp, dns, fns in os.walk(root):
-        dns[:] = [d for d in dns if d not in SKIP_DIRS and not d.startswith(".")]
-        for fn in fns:
+        dns[:] = sorted(d for d in dns if d not in SKIP_DIRS and not d.startswith("."))  # same order on every OS
+        for fn in sorted(fns):
             p = Path(dp) / fn
             rel = p.relative_to(root).as_posix()
             if pats and any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(rel, g.rstrip("/") + "/*") for g in pats):
