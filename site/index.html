@@ -33,9 +33,11 @@ a{color:var(--moon)}
 
 #sky{position:fixed;inset:0;background:radial-gradient(1200px 700px at 70% 10%,#3B2652 0%,transparent 60%),radial-gradient(900px 600px at 10% 90%,#1E2A4F 0%,transparent 60%),linear-gradient(#0E0B1E,#1A1230 60%,#120E24)}
 #stars{position:fixed;inset:0;width:100%;height:100%}
-#photo{position:fixed;inset:0;z-index:5;pointer-events:none;will-change:opacity,transform}
-#photo img{position:absolute;right:0;top:0;height:100%;width:min(62vw,100%);object-fit:cover;object-position:50% 30%}
-#photo::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#120E24 34%,rgba(18,14,36,.55) 52%,rgba(18,14,36,0) 72%),linear-gradient(0deg,#120E24 0%,rgba(18,14,36,0) 30%)}
+#world,#smear{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#world{z-index:4} #smear{z-index:44}
+#roomCat{position:fixed;left:0;top:0;z-index:13;pointer-events:none;transform-origin:50% 97.5%;opacity:0;will-change:transform}
+#ball{position:fixed;left:0;top:0;z-index:14;pointer-events:none;opacity:0;will-change:transform}
+.story .sticky{pointer-events:none}
 body.crt::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:60;background:repeating-linear-gradient(rgba(0,0,0,0) 0 2px,rgba(0,0,0,.18) 2px 3px)}
 
 /* Mishti's stage: a night window she sits in, moved by scroll */
@@ -151,8 +153,6 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
 #gate.ready .choose{opacity:1}
 .copy,.board{min-width:0;width:100%}
 @media (max-width:720px){
-  #photo img{width:100%;object-position:60% 20%}
-  #photo::after{background:linear-gradient(0deg,#120E24 36%,rgba(18,14,36,.4) 62%,rgba(18,14,36,.1) 100%)}
   #stage{--w:min(58vw,300px)}
   section.chap{align-items:flex-end;padding-bottom:10vh}section.chap.tall{align-items:flex-start;padding-bottom:0}.copy.right{margin-left:0}
   section.tall>.sticky{align-items:flex-end;padding-bottom:8vh}h2{font-size:clamp(40px,11vw,64px)}.feat .n{font-size:22px}.feat button{padding:9px 0}.cmd span{min-width:84px}
@@ -165,7 +165,10 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
 <a class="skip" href="#install">Skip to install</a>
 <div id="sky" aria-hidden="true"></div>
 <canvas id="stars" aria-hidden="true"></canvas>
-<div id="photo" aria-hidden="true"><img alt="" src="https://images.unsplash.com/photo-1698170923464-e46a80163f0c?w=1400&amp;q=80&amp;auto=format&amp;fit=crop" fetchpriority="high"></div>
+<canvas id="world" aria-hidden="true"></canvas>
+<div id="roomCat" aria-hidden="true"></div>
+<svg id="ball" viewBox="-20 -20 40 40" aria-hidden="true"><circle r="18" fill="#FF7A6B" stroke="#4A2E22" stroke-width="2.5"/><path d="M-16 -6 Q0 -14 16 -6 M-17 2 Q0 -6 17 2 M-14 10 Q0 2 14 10 M-4 -17 Q8 0 -4 17" fill="none" stroke="#C94F45" stroke-width="2"/><path d="M15 8 Q24 14 22 22" fill="none" stroke="#FF7A6B" stroke-width="2.5" stroke-linecap="round"/></svg>
+<canvas id="smear" aria-hidden="true"></canvas>
 
 <div id="stage" aria-hidden="true">
   <svg id="window" viewBox="0 0 320 400" preserveAspectRatio="none">
@@ -208,17 +211,23 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
 <div class="ctl"><button type="button" id="snd" aria-pressed="false" aria-label="Sound">♪</button><button type="button" id="crtBtn" aria-pressed="false" aria-label="Scanline effect">▤</button></div>
 
 <main id="main" tabindex="-1">
-  <section class="chap" id="wake" data-hour="0" data-label="Asleep" aria-labelledby="t-wake">
-    <div class="copy">
+  <section class="chap tall story" id="wake" data-hour="0" data-label="Night" aria-labelledby="t-wake" style="min-height:220vh">
+    <div class="sticky"><div class="copy" id="wakeCopy">
       <p class="kicker">Wren, the hackathon co-pilot</p>
       <h1 id="t-wake">Mishti</h1>
       <p class="lede">A cat that lives on your desktop, reads the research, argues with your idea, and keeps your team's code fitting together.</p>
-    </div>
-    <a class="cue" href="#hour">Scroll and she climbs into your window ↓</a>
+      <a class="cue" href="#chimney" style="position:static;display:inline-block;margin-top:26px">Scroll: we're going down the chimney ↓</a>
+    </div></div>
   </section>
 
-  <section class="chap" id="hour" data-hour="1" data-label="Awake" aria-labelledby="t-hour">
-    <div class="copy right shade">
+  <section class="chap tall story" id="chimney" data-hour="0" data-label="Chimney" aria-labelledby="t-chim" style="min-height:240vh">
+    <div class="sticky" style="justify-content:center;text-align:center"><div class="copy" id="chimCopy" style="max-width:760px;opacity:0">
+      <h2 id="t-chim" style="font-size:clamp(40px,6vw,84px)">23:58. Somewhere a team is still debugging.</h2>
+    </div></div>
+  </section>
+
+  <section class="chap tall story" id="hour" data-hour="1" data-label="Play" aria-labelledby="t-hour" style="min-height:240vh">
+    <div class="sticky"><div class="copy right shade">
       <h2 id="t-hour">Built for the hour <em>before</em> the deadline</h2>
       <ul class="facts">
         <li>Free, open source, runs on the Claude plan you already have</li>
@@ -226,7 +235,14 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
         <li>Reads 100+ papers and 50+ other sources before she answers</li>
         <li>Keeps 4–5 people's code merging cleanly</li>
       </ul>
-    </div>
+    </div></div>
+  </section>
+
+  <section class="chap tall story" id="pounce" data-hour="3" data-label="Pounce" aria-labelledby="t-pounce" style="min-height:300vh">
+    <div class="sticky" style="justify-content:center;text-align:center"><div class="copy" style="opacity:0;max-width:900px" id="pounceCopy">
+      <h2 id="t-pounce" style="font-size:clamp(84px,17vw,250px)"><span class="glitch" data-t="Crack.">Crack.</span></h2>
+      <p class="lede" style="margin:18px auto 0">That's your riskiest assumption breaking at hour 2, not at hour 23 in front of the judges.</p>
+    </div></div>
   </section>
 
   <section class="chap tall" id="features" data-hour="2" data-label="Research" aria-labelledby="t-feat" style="min-height:330vh">
@@ -239,13 +255,6 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
         <li data-pose="happy"><button type="button"><span class="h">H+23</span><span class="n">Let's play</span><span class="d">Laser, yarn ball, toy mouse. Always the last item in her menu, because it's 3 a.m.</span></button></li>
         <li data-pose="sit"><button type="button"><span class="h">Day 0</span><span class="n">One command to set up</span><span class="d">Agree to the terms once; she connects your AI brain, Claude Code and VS Code, and starts at login. <code>wren setup</code></span></button></li>
       </ul>
-    </div></div>
-  </section>
-
-  <section class="chap tall" id="pounce" data-hour="3" data-label="Pounce" aria-labelledby="t-pounce" style="min-height:230vh">
-    <div class="sticky" style="justify-content:center;text-align:center"><div class="copy" style="opacity:0;max-width:900px" id="pounceCopy">
-      <h2 id="t-pounce" style="font-size:clamp(84px,17vw,250px)"><span class="glitch" data-t="Crack.">Crack.</span></h2>
-      <p class="lede" style="margin:18px auto 0">That's your riskiest assumption breaking at hour 2, not at hour 23 in front of the judges.</p>
     </div></div>
   </section>
 
@@ -337,13 +346,16 @@ function crackSound() {
   const s = ac.createBufferSource(), g = ac.createGain(); g.gain.value = .35; s.buffer = b; s.connect(g).connect(ac.destination); s.start();
   tone(140, 40, .4, "square", .12);
 }
+const thump = (v) => tone(170, 60, .12, "sine", v);
+const tap = () => tone(900, 500, .05, "triangle", .05);
+const squeak = () => tone(1500, 2100, .07, "square", .025);
 function setSound(on) { soundOn = on; $("snd").setAttribute("aria-pressed", String(on)); if (on) { ac = ac || new AudioContext(); ac.resume(); } }
 $("snd").onclick = () => setSound(!soundOn);
 $("crtBtn").onclick = () => { const on = document.body.classList.toggle("crt"); $("crtBtn").setAttribute("aria-pressed", String(on)); };
 
 // ---------------------------------------------------------------- gate
 let ready = false;
-const img = $("photo").querySelector("img");
+const img = new Image(); img.src = "https://images.unsplash.com/photo-1698170923464-e46a80163f0c?w=500&q=75&auto=format&fit=crop";
 let pct = 0; const pctTimer = setInterval(() => { pct = Math.min(pct + 3 + Math.random() * 6, ready ? 100 : 92); $("pct").textContent = Math.round(pct) + "%"; if (pct >= 100) { clearInterval(pctTimer); $("gate").classList.add("ready"); } }, 70);
 const loaded = () => { ready = true; };
 if (img.complete) loaded(); else { img.addEventListener("load", loaded); img.addEventListener("error", loaded); }
@@ -366,9 +378,10 @@ sizeStars(); addEventListener("resize", sizeStars);
 // x,y = centre of her window as % of the viewport, s = scale, w = window opacity
 const SHOTS = {
   wake:    { x: 76, y: 70, s: .6, o: 0, w: 1, pose: "sleep" },
-  hour:    { x: 27, y: 56, s: 1, o: 1, w: 1, pose: "sit" },
+  chimney: { x: 76, y: 70, s: .6, o: 0, w: 1, pose: "sleep" },
+  hour:    { x: 27, y: 56, s: 1, o: 0, w: 1, pose: "sit" },
   features:{ x: 72, y: 54, s: 1.05, o: 1, w: 1, pose: "work" },
-  pounce:  { x: 50, y: 52, s: 1, o: 1, w: 0, pose: "alert" },
+  pounce:  { x: 50, y: 52, s: .8, o: 0, w: 1, pose: "sit" },
   team:    { x: 74, y: 52, s: .78, o: 1, w: 0, pose: "sit" },
   atelier: { x: 72, y: 54, s: 1.1, o: 1, w: 1, pose: "sit" },
   spec:    { x: 26, y: 58, s: .85, o: 1, w: 1, pose: "groom" },
@@ -396,8 +409,8 @@ setFeat(0);
 
 // ---------------------------------------------------------------- crack
 let cracked = false;
-function crack() {
-  cracked = true; const W = innerWidth, H = innerHeight, cx = W / 2, cy = H * .48, svg = $("crack");
+function crack(cx = innerWidth / 2, cy = innerHeight * .48) {
+  cracked = true; const W = innerWidth, H = innerHeight, svg = $("crack");
   let d = "";
   for (let k = 0; k < 11; k++) {
     let a = k / 11 * Math.PI * 2 + Math.random() * .4, x = cx, y = cy, path = `M${x} ${y}`;
@@ -408,7 +421,11 @@ function crack() {
   d += `<circle cx="${cx}" cy="${cy}" r="26" fill="none" stroke="#CFE3FF" stroke-width="2" opacity=".8"/>`;
   svg.innerHTML = d;
   requestAnimationFrame(() => svg.querySelectorAll("path").forEach((p, i) => { p.style.transition = `stroke-dashoffset ${reduce ? 0 : .5 + i * .03}s ease-out`; p.style.strokeDashoffset = 0; }));
-  if (!reduce) { document.body.classList.remove("shake"); void document.body.offsetWidth; document.body.classList.add("shake"); $("flash").animate([{ opacity: .7 }, { opacity: 0 }], 380); }
+  if (!reduce) {                 // shake the layers, not <body>: a transform on body would re-anchor every fixed layer to the page
+    const kf = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ transform: `translate(${i === 6 ? 0 : (Math.random() - .5) * 22 * (1 - i / 6)}px,${i === 6 ? 0 : (Math.random() - .5) * 14 * (1 - i / 6)}px)` }));
+    ["world", "main", "crack", "smear"].forEach((id) => $(id).animate(kf, { duration: 550, easing: "cubic-bezier(.36,.07,.19,.97)" }));
+    $("flash").animate([{ opacity: .7 }, { opacity: 0 }], 380);
+  }
   crackSound();
 }
 function uncrack() { cracked = false; $("crack").innerHTML = ""; }
@@ -431,6 +448,356 @@ const ticks = secs.map((s) => +s.dataset.hour);
 $("clockTicks").innerHTML = secs.map((s, i) => `<span class="t" style="top:${i / (secs.length - 1) * 100}%">${s.dataset.label}</span>`).join("");
 const tickEls = [...document.querySelectorAll("#clockTicks .t")];
 
+// ================================================================ the opening story
+// Night sky → down the chimney → a warm room where Mishti plays with a yarn ball →
+// she leaps at you, cracks the glass and slides down it. Camera follows the scroll;
+// everything that moves (smoke, embers, ball, cat, the slide) is simulated with real
+// gravity, bounce and friction, in a fixed-step physics loop.
+const Story = (() => {
+  const cv = $("world"), cx = cv.getContext("2d");
+  const smear = $("smear"), mx = smear.getContext("2d");
+  const catEl = $("roomCat"), ballEl = $("ball");
+  const roomCat = Mishti.create(catEl, colorsOf(cfg));
+  let VW = 0, VH = 0, DPR = 1, room = null;          // room = cached background, redrawn on resize
+  const photo = new Image(); photo.crossOrigin = "anonymous";
+  photo.src = "https://images.unsplash.com/photo-1698170923464-e46a80163f0c?w=500&q=75&auto=format&fit=crop";
+  photo.onload = () => { room = null; };
+  const rnd = (a, b) => a + Math.random() * (b - a);
+
+  function size() {
+    DPR = Math.min(2, devicePixelRatio || 1); VW = innerWidth; VH = innerHeight;
+    for (const c of [cv, smear]) { c.width = VW * DPR; c.height = VH * DPR; }
+    room = null;
+  }
+  size(); addEventListener("resize", size);
+
+  // ------------------------------------------------------------ where we are in the story (0..4)
+  const ORDER = ["wake", "chimney", "hour", "pounce"].map((id) => document.getElementById(id));
+  function storyPos() {
+    const y = scrollY;
+    for (let i = 0; i < ORDER.length; i++) {
+      const s = ORDER[i], top = s.offsetTop, h = s.offsetHeight;
+      if (y < top + h) return i + clamp((y - top) / Math.max(1, h - VH * .6));
+    }
+    const last = ORDER[3]; return 4 + (y - last.offsetTop - last.offsetHeight) / VH;
+  }
+
+  // ------------------------------------------------------------ outside: sky, house, chimney smoke
+  const skyStars = Array.from({ length: 160 }, () => [rnd(-700, 1700), rnd(-500, 330), rnd(.6, 2.2), rnd(0, 6)]);
+  let smoke = [];
+  function stepSmoke(dt) {
+    if (smoke.length < 70 && Math.random() < dt * 22) smoke.push({ x: 615 + rnd(-6, 6), y: 192, vx: rnd(-6, 6), vy: rnd(-34, -22), r: rnd(5, 9), life: 0 });
+    for (const p of smoke) {                         // warm air rises (buoyancy), drag slows it, a breeze pushes it
+      p.vy += -14 * dt; p.vx += 10 * dt; p.vx *= 1 - .4 * dt; p.vy *= 1 - .25 * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.r += 7 * dt; p.life += dt;
+    }
+    smoke = smoke.filter((p) => p.life < 7);
+  }
+  function drawOutside(t, now) {
+    const k = Math.max(VW / 1000, VH / 625), z = Math.exp(Math.log(34) * Math.pow(t, 1.9));
+    const wide = VW > 720, ccx = lerp(wide ? 330 : 520, 615, ease(clamp(t * 1.15))), ccy = lerp(wide ? 330 : 520, 200, ease(clamp(t * 1.1)));
+    cx.setTransform(DPR * k * z, 0, 0, DPR * k * z, DPR * (VW / 2 - ccx * k * z), DPR * (VH / 2 - ccy * k * z));
+    const g = cx.createLinearGradient(0, -400, 0, 625); g.addColorStop(0, "#0B0A22"); g.addColorStop(.6, "#2B2152"); g.addColorStop(1, "#4A2E5E");
+    cx.fillStyle = g; cx.fillRect(-3000, -3000, 7000, 7000);
+    cx.fillStyle = "#FFF3D6";
+    for (const s of skyStars) { cx.globalAlpha = .4 + .4 * Math.sin(now / 800 + s[3]); cx.fillRect(s[0], s[1], s[2], s[2]); }
+    cx.globalAlpha = 1;
+    const mg = cx.createRadialGradient(830, 110, 30, 830, 110, 160); mg.addColorStop(0, "rgba(255,243,214,.35)"); mg.addColorStop(1, "rgba(255,243,214,0)");
+    cx.fillStyle = mg; cx.fillRect(600, -100, 460, 420);
+    cx.fillStyle = "#FFF3D6"; cx.beginPath(); cx.arc(830, 110, 44, 0, 7); cx.fill();
+    cx.fillStyle = "#2B2152"; cx.beginPath(); cx.arc(848, 98, 40, 0, 7); cx.fill();
+    // hills and trees
+    cx.fillStyle = "#1B1636"; cx.beginPath(); cx.moveTo(-600, 470);
+    for (let x = -600; x <= 1700; x += 50) cx.lineTo(x, 430 + Math.sin(x / 140) * 30 + Math.sin(x / 47) * 8);
+    cx.lineTo(1700, 900); cx.lineTo(-600, 900); cx.fill();
+    cx.fillStyle = "#140F2A"; cx.fillRect(-1000, 520, 3000, 600);
+    for (const tx of [150, 205, 820, 880]) { cx.beginPath(); cx.moveTo(tx, 330); cx.lineTo(tx - 32, 530); cx.lineTo(tx + 32, 530); cx.fill(); }
+    // smoke (behind the chimney cap)
+    for (const p of smoke) { cx.fillStyle = `rgba(190,180,210,${.22 * (1 - p.life / 7)})`; cx.beginPath(); cx.arc(p.x, p.y, p.r, 0, 7); cx.fill(); }
+    // the house
+    cx.fillStyle = "#3A2A4F"; cx.fillRect(310, 330, 380, 210);
+    cx.fillStyle = "#6E3B3B"; cx.fillRect(588, 196, 54, 110);                          // chimney
+    cx.strokeStyle = "rgba(0,0,0,.25)"; cx.lineWidth = 1.2;
+    for (let y = 204; y < 306; y += 9) { cx.beginPath(); cx.moveTo(588, y); cx.lineTo(642, y); cx.stroke();
+      for (let x = 588 + ((y / 9) % 2 ? 9 : 0); x < 642; x += 18) { cx.beginPath(); cx.moveTo(x, y); cx.lineTo(x, y + 9); cx.stroke(); } }
+    cx.fillStyle = "#5A2F31"; cx.fillRect(583, 190, 64, 9);
+    cx.fillStyle = "#07050C"; cx.fillRect(591, 191, 48, 5);                            // the opening we fall into
+    cx.fillStyle = "#24193A"; cx.beginPath(); cx.moveTo(270, 342); cx.lineTo(500, 205); cx.lineTo(730, 342); cx.closePath(); cx.fill();
+    cx.strokeStyle = "#E9D9C4"; cx.lineWidth = 4; cx.stroke();
+    const win = (x, y, w, h) => {                                                       // warm lit windows
+      const wg = cx.createRadialGradient(x + w / 2, y + h / 2, 4, x + w / 2, y + h / 2, w * 1.6); wg.addColorStop(0, "rgba(242,165,65,.35)"); wg.addColorStop(1, "rgba(242,165,65,0)");
+      cx.fillStyle = wg; cx.fillRect(x - w, y - h, w * 3, h * 3);
+      cx.fillStyle = "#F7C46B"; cx.fillRect(x, y, w, h); cx.strokeStyle = "#E9D9C4"; cx.lineWidth = 4; cx.strokeRect(x, y, w, h);
+      cx.beginPath(); cx.moveTo(x + w / 2, y); cx.lineTo(x + w / 2, y + h); cx.moveTo(x, y + h / 2); cx.lineTo(x + w, y + h / 2); cx.lineWidth = 3; cx.stroke();
+    };
+    win(350, 380, 80, 70); win(570, 380, 80, 70);
+    // a little cat silhouette in the left window, tail swaying
+    cx.fillStyle = "#2A1B2E"; cx.beginPath(); cx.ellipse(380, 440, 13, 10, 0, 0, 7); cx.arc(380, 424, 8, 0, 7); cx.fill();
+    cx.beginPath(); cx.moveTo(374, 419); cx.lineTo(375, 410); cx.lineTo(379, 417); cx.moveTo(381, 417); cx.lineTo(385, 410); cx.lineTo(386, 419); cx.fill();
+    cx.strokeStyle = "#2A1B2E"; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(392, 444); cx.quadraticCurveTo(404, 440 + Math.sin(now / 400) * 6, 400, 428); cx.stroke();
+    cx.fillStyle = "#2A1B2E"; cx.fillRect(470, 450, 44, 90); cx.fillStyle = "#F2A541"; cx.beginPath(); cx.arc(506, 497, 3, 0, 7); cx.fill();
+    // falling into the dark opening
+    cx.setTransform(1, 0, 0, 1, 0, 0);
+    const dark = clamp((t - .7) / .3); if (dark > 0) { cx.fillStyle = `rgba(7,5,12,${dark})`; cx.fillRect(0, 0, cv.width, cv.height); }
+  }
+
+  // ------------------------------------------------------------ the chimney shaft, looking down at the fire
+  let embers = Array.from({ length: 90 }, () => ({ a: rnd(0, 6.3), r: rnd(.05, .9), d: rnd(.3, 14), v: rnd(.6, 1.4) }));
+  let lastP = 0;
+  function drawChimney(p, dt) {
+    cx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    cx.fillStyle = "#0A0605"; cx.fillRect(0, 0, VW, VH);
+    const F = Math.min(VW, VH) * .55, ccx = VW / 2, ccy = VH / 2, off = p * 26, fire = Math.pow(p, 1.6);
+    const ring = (d) => ({ w: F * 1.15 / d, h: F * .85 / d });
+    for (let n = 16; n >= 1; n--) {                               // far to near
+      const d0 = n - (off % 1), d1 = d0 + 1; if (d0 <= .25) continue;
+      const a = ring(d0), b = ring(d1);
+      const light = clamp(.08 + fire * 1.2 / (1 + (16 - d1) * .25) + .5 / d0);
+      const brick = (s) => `rgb(${Math.round(110 * s + 20 * fire)},${Math.round(48 * s + 10 * fire)},${Math.round(36 * s)})`;
+      const quad = (pts, s) => { cx.fillStyle = brick(s); cx.beginPath(); pts.forEach(([x, y], i) => (i ? cx.lineTo(x, y) : cx.moveTo(x, y))); cx.closePath(); cx.fill(); };
+      const A = [[ccx - a.w, ccy - a.h], [ccx + a.w, ccy - a.h], [ccx + a.w, ccy + a.h], [ccx - a.w, ccy + a.h]];
+      const B = [[ccx - b.w, ccy - b.h], [ccx + b.w, ccy - b.h], [ccx + b.w, ccy + b.h], [ccx - b.w, ccy + b.h]];
+      quad([A[0], A[1], B[1], B[0]], light * .8); quad([A[1], A[2], B[2], B[1]], light); quad([A[2], A[3], B[3], B[2]], light * .9); quad([A[3], A[0], B[0], B[3]], light * .7);
+      cx.strokeStyle = `rgba(20,8,6,${.55})`; cx.lineWidth = Math.max(1, 3 / d0);
+      cx.strokeRect(ccx - a.w, ccy - a.h, a.w * 2, a.h * 2);
+      const stag = (Math.floor(off) + n) % 2 ? .5 : 0;              // staggered brick joints
+      for (let j = 0; j < 4; j++) { const f = (j + stag) / 4;
+        for (const [p0, p1, q0, q1] of [[A[0], A[1], B[0], B[1]], [A[1], A[2], B[1], B[2]], [A[2], A[3], B[2], B[3]], [A[3], A[0], B[3], B[0]]]) {
+          cx.beginPath(); cx.moveTo(lerp(p0[0], p1[0], f), lerp(p0[1], p1[1], f)); cx.lineTo(lerp(q0[0], q1[0], f), lerp(q0[1], q1[1], f)); cx.stroke(); } }
+    }
+    const gr = cx.createRadialGradient(ccx, ccy, 0, ccx, ccy, F * (.25 + fire * 2.5));
+    gr.addColorStop(0, `rgba(255,214,140,${.25 + fire * .75})`); gr.addColorStop(.4, `rgba(242,120,50,${.15 + fire * .5})`); gr.addColorStop(1, "rgba(242,120,50,0)");
+    cx.fillStyle = gr; cx.fillRect(0, 0, VW, VH);
+    // embers ride the hot air up towards us; our fall adds to their speed
+    const fall = Math.max(0, (p - lastP) / Math.max(dt, 1e-3)) * 26; lastP = p;
+    for (const e of embers) {
+      e.d -= (e.v * (.8 + fire * 2) + fall * .6) * dt; e.a += dt * .3;
+      if (e.d < .25) Object.assign(e, { a: rnd(0, 6.3), r: rnd(.05, .9), d: rnd(10, 16), v: rnd(.6, 1.4) });
+      const s = F / e.d, x = ccx + Math.cos(e.a) * e.r * s * 1.1, y = ccy + Math.sin(e.a) * e.r * s * .8, sz = Math.min(6, 2.4 / e.d * 3);
+      cx.fillStyle = `rgba(255,${150 + Math.round(80 * Math.random())},80,${clamp(1.4 - e.d / 12)})`; cx.fillRect(x, y, sz, sz);
+    }
+    const out = clamp((p - .85) / .15); if (out > 0) { cx.fillStyle = `rgba(255,200,140,${out})`; cx.fillRect(0, 0, VW, VH); }
+  }
+
+  // ------------------------------------------------------------ the room
+  function roomFrame() {
+    const mob = VW < 720;
+    if (mob) { const k = VW / 600; return { k, ox: VW / 2 - 330 * k, oy: VH * .37 - 545 * k, mob }; }
+    const k = Math.max(VW / 1000, VH / 625); return { k, ox: (VW - 1000 * k) / 2, oy: (VH - 625 * k) / 2, mob };
+  }
+  const FLOOR = 545;
+  function buildRoom() {
+    const R = roomFrame(), c = document.createElement("canvas"); c.width = VW * DPR; c.height = VH * DPR;
+    const g = c.getContext("2d"); const wallTop = R.oy + 470 * R.k;
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    g.fillStyle = "#33244A"; g.fillRect(0, 0, VW, wallTop); g.fillStyle = "#5A3826"; g.fillRect(0, wallTop, VW, VH);
+    g.setTransform(DPR * R.k, 0, 0, DPR * R.k, DPR * R.ox, DPR * R.oy);
+    const W0 = -R.ox / R.k - 50, W1 = (VW - R.ox) / R.k + 50, B1 = (VH - R.oy) / R.k + 50;
+    const wg = g.createLinearGradient(0, -200, 0, 470); wg.addColorStop(0, "#2A1E40"); wg.addColorStop(1, "#46305A"); g.fillStyle = wg; g.fillRect(W0, -600, W1 - W0, 1070);
+    g.fillStyle = "rgba(255,255,255,.025)"; for (let x = Math.floor(W0 / 40) * 40; x < W1; x += 40) g.fillRect(x, -600, 14, 1070);
+    // window with the night outside
+    g.fillStyle = "#1C1840"; g.fillRect(70, 80, 190, 250); const ng = g.createLinearGradient(0, 80, 0, 330); ng.addColorStop(0, "#1B1846"); ng.addColorStop(1, "#4B3164"); g.fillStyle = ng; g.fillRect(78, 88, 174, 234);
+    g.fillStyle = "#FFF3D6"; g.beginPath(); g.arc(205, 135, 20, 0, 7); g.fill(); g.fillStyle = "#1E1A4A"; g.beginPath(); g.arc(214, 129, 18, 0, 7); g.fill();
+    for (const [x, y] of [[100, 120], [140, 160], [230, 200], [120, 250], [180, 230]]) { g.fillStyle = "#FFF3D6"; g.fillRect(x, y, 2, 2); }
+    g.strokeStyle = "#E9D9C4"; g.lineWidth = 8; g.strokeRect(74, 84, 182, 242); g.lineWidth = 5; g.beginPath(); g.moveTo(165, 84); g.lineTo(165, 326); g.moveTo(74, 205); g.lineTo(256, 205); g.stroke();
+    g.fillStyle = "#C8674A"; g.beginPath(); g.moveTo(40, 60); g.quadraticCurveTo(70, 220, 52, 360); g.lineTo(30, 360); g.lineTo(28, 60); g.fill();
+    g.beginPath(); g.moveTo(290, 60); g.quadraticCurveTo(262, 220, 278, 360); g.lineTo(300, 360); g.lineTo(302, 60); g.fill();
+    g.fillStyle = "#8A4A36"; g.fillRect(20, 52, 290, 10);
+    // the framed photo of a real ginger cat (Mauro Lima, Unsplash)
+    g.fillStyle = "#E9D9C4"; g.fillRect(352, 96, 118, 146); g.fillStyle = "#2A1B2E"; g.fillRect(360, 104, 102, 130);
+    if (photo.complete && photo.naturalWidth) { const iw = photo.naturalWidth, ih = photo.naturalHeight, ar = 102 / 130, sw = Math.min(iw, ih * ar), sh = sw / ar;
+      g.drawImage(photo, (iw - sw) / 2, (ih - sh) * .25, sw, sh, 360, 104, 102, 130); }
+    // clock: two minutes to the deadline
+    g.fillStyle = "#F6EBDD"; g.beginPath(); g.arc(560, 140, 34, 0, 7); g.fill(); g.strokeStyle = "#4A2E22"; g.lineWidth = 4; g.stroke();
+    g.lineCap = "round"; g.beginPath(); g.moveTo(560, 140); g.lineTo(558, 116); g.moveTo(560, 140); g.lineTo(551, 114); g.stroke();
+    // desk + laptop
+    g.fillStyle = "#7A4B32"; g.fillRect(500, 380, 260, 16); g.fillRect(512, 396, 12, 80); g.fillRect(736, 396, 12, 80);
+    g.fillStyle = "#2B2B36"; g.fillRect(560, 312, 130, 70); g.fillStyle = "#123B3A"; g.fillRect(566, 318, 118, 58);
+    ["#2FB8A6", "#F7C948", "#F2A541", "#CFE3FF", "#2FB8A6"].forEach((col, i) => { g.fillStyle = col; g.fillRect(574 + (i % 2) * 10, 326 + i * 10, 40 + ((i * 37) % 50), 4); });
+    g.fillStyle = "#3A3A48"; g.fillRect(546, 380, 158, 6);
+    g.fillStyle = "#F6EBDD"; g.fillRect(720, 360, 18, 20); g.fillStyle = "#4A2E22"; g.fillRect(722, 356, 14, 5);  // mug
+    // lamp glow
+    const lg = g.createRadialGradient(300, 300, 10, 300, 300, 420); lg.addColorStop(0, "rgba(255,200,120,.20)"); lg.addColorStop(1, "rgba(255,200,120,0)"); g.fillStyle = lg; g.fillRect(-200, -200, 1000, 900);
+    g.fillStyle = "#4A2E22"; g.fillRect(296, 250, 6, 220); g.fillStyle = "#F7C46B"; g.beginPath(); g.moveTo(270, 250); g.lineTo(330, 250); g.lineTo(316, 210); g.lineTo(284, 210); g.fill();
+    // floor
+    g.fillStyle = "#2A1E33"; g.fillRect(W0, 462, W1 - W0, 12);
+    const fg = g.createLinearGradient(0, 470, 0, 625); fg.addColorStop(0, "#5A3826"); fg.addColorStop(1, "#3B2418"); g.fillStyle = fg; g.fillRect(W0, 474, W1 - W0, B1 - 474);
+    g.strokeStyle = "rgba(0,0,0,.25)"; g.lineWidth = 2; for (let y = 486, s = 12; y < B1; y += s, s *= 1.25) { g.beginPath(); g.moveTo(W0, y); g.lineTo(W1, y); g.stroke(); }
+    for (let x = Math.floor(W0 / 120) * 120; x < W1; x += 120) { g.beginPath(); g.moveTo(500 + (x - 500) * .55, 474); g.lineTo(500 + (x - 500) * 1.6, B1); g.stroke(); }
+    g.fillStyle = "#2B6F6A"; g.beginPath(); g.ellipse(330, 556, 270, 48, 0, 0, 7); g.fill();
+    g.strokeStyle = "#F7C948"; g.lineWidth = 4; g.beginPath(); g.ellipse(330, 556, 250, 40, 0, 0, 7); g.stroke();
+    return { c, R };
+  }
+
+  // ------------------------------------------------------------ physics bodies (room units, y down)
+  const G = 2600;                                                // gravity, room units / s²
+  const ball = { x: 360, y: FLOOR - 19, vx: 0, vy: 0, a: 0, r: 19 };
+  const cat = { x: 220, y: FLOOR, vx: 0, vy: 0, ground: true, face: 1, cool: .6, jcool: 2, paw: 0, sq: 1, sqv: 0 };
+  let mode = "play", mt = 0, leap = null, slide = null, trails = [];
+  function bounds(R) {
+    let lo = (-R.ox) / R.k + 70, hi = (VW - R.ox) / R.k - 70;
+    if (!R.mob) hi = Math.min(hi, (VW - Math.min(620, VW * .46) - R.ox) / R.k - 40);   // keep out from under the text
+    return [Math.max(lo, 60), Math.max(lo + 200, hi)];
+  }
+  function stepPlay(dt, R) {
+    const [lo, hi] = bounds(R);
+    // ball: gravity, bounce with energy loss, rolling friction, walls, spin from rolling
+    ball.vy += G * dt; ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+    if (ball.y > FLOOR - ball.r) {
+      const hit = ball.vy; ball.y = FLOOR - ball.r;
+      if (hit > 0) { ball.vy = -hit * .62; if (Math.abs(ball.vy) < 70) ball.vy = 0; if (hit > 260) thump(Math.min(.12, hit / 9000)); }
+      ball.vx *= Math.exp(-1.7 * dt);
+    }
+    if (ball.x < lo) { ball.x = lo; ball.vx = Math.abs(ball.vx) * .6; } if (ball.x > hi) { ball.x = hi; ball.vx = -Math.abs(ball.vx) * .6; }
+    ball.a += ball.vx * dt / ball.r;
+    // ball against the cat's body (a soft circle)
+    const bx = ball.x - cat.x, by = ball.y - (cat.y - 70), dd = Math.hypot(bx, by), minD = ball.r + 58;
+    if (dd < minD && dd > 0) { const nx = bx / dd, ny = by / dd, vn = ball.vx * nx + ball.vy * ny;
+      ball.x = cat.x + nx * minD; ball.y = cat.y - 70 + ny * minD; if (vn < 0) { ball.vx -= 1.5 * vn * nx; ball.vy -= 1.5 * vn * ny; } }
+    if (mode !== "play") return;
+    // cat: chase with a spring-damper, bat the ball, jump at it when it's in the air
+    cat.cool -= dt; cat.jcool -= dt; cat.paw -= dt;
+    const side = ball.x >= cat.x ? 1 : -1, target = ball.x - side * 64, dist = Math.abs(ball.x - cat.x);
+    if (cat.ground) { const ax = clamp((target - cat.x) * 11 - cat.vx * 5.5, -2800, 2800); cat.vx += ax * dt; cat.face = side; }
+    if (cat.ground && dist < 82 && cat.cool <= 0 && ball.y > FLOOR - 110) {
+      ball.vx = side * rnd(430, 780); ball.vy = -rnd(380, 900); cat.cool = rnd(.55, 1.2); cat.paw = .32; tap();
+    }
+    if (cat.ground && cat.jcool <= 0 && ball.y < FLOOR - 140 && ball.vy < 200 && dist < 190) { cat.vy = -rnd(950, 1150); cat.vx += side * 160; cat.ground = false; cat.jcool = rnd(1.6, 3); }
+    integrateCat(dt, lo, hi);
+  }
+  function integrateCat(dt, lo, hi) {
+    cat.vy += G * dt; cat.x += cat.vx * dt; cat.y += cat.vy * dt;
+    if (cat.y >= FLOOR) { if (!cat.ground && cat.vy > 300) cat.sqv -= cat.vy * .0009; cat.y = FLOOR; cat.vy = 0; cat.ground = true; cat.vx *= Math.exp(-6 * dt); }
+    cat.x = clamp(cat.x, lo + 20, hi - 20);
+    cat.sqv += ((1 - cat.sq) * 260 - cat.sqv * 14) * dt; cat.sq += cat.sqv * dt;     // squash spring after landing
+  }
+
+  // the leap: a real projectile in 3D, projected through a pinhole camera onto your screen
+  function startLeap(R) {
+    const Z0 = 1000, Zg = R.mob ? 380 : 430, vz = -1150, T = (Z0 - Zg) / -vz;
+    const hc = catHeight(R);                                            // her size in the room, px
+    const Xc = (VW / 2 - R.ox) / R.k, Yc = (VH / 2 - R.oy) / R.k;          // room point under screen centre
+    const feetTargetPx = VH / 2 + .5 * hc * (Z0 / Zg);                    // land with her body centred on the glass
+    const Yt = Yc + (feetTargetPx - VH / 2) / R.k / (Z0 / Zg);
+    leap = { X: cat.x, Y: cat.y, Z: Z0, vx: (Xc - cat.x) / T, vy: (Yt - cat.y - .5 * G * T * T) / T, vz, Z0, Zg, Xc, Yc };
+    meow();
+  }
+  function catHeight(R) { return 196 * R.k; }
+
+  // ------------------------------------------------------------ drawing the cat and ball as DOM over the canvas
+  function placeCat(sx, sy, scale, rot, flip, sqx = 1, sqy = 1) {
+    const w = 180 * scale, h = w * 262 / 240;
+    catEl.style.width = w + "px"; catEl.style.height = h + "px";
+    catEl.style.transform = `translate(${sx - w / 2}px,${sy - h * .975}px) rotate(${rot}rad) scale(${flip * sqx},${sqy})`;
+  }
+  let lastCatPose = "";
+  const setPose = (p) => { if (p !== lastCatPose) { lastCatPose = p; roomCat.pose(p); } };
+
+  // ------------------------------------------------------------ the main step, called every frame
+  let acc = 0, prevS = 0;
+  function frame(now, dt) {
+    const s = storyPos(); prevS = s;
+    const vis = s < 4.35;
+    const fade = s < 4 ? 1 : clamp(1 - (s - 4) / .18);
+    cv.style.opacity = fade; $("crack").style.opacity = fade; smear.style.opacity = fade;
+    if (!vis) { catEl.style.opacity = 0; ballEl.style.opacity = 0; return s; }
+    if (s < 1) { stepSmoke(dt); drawOutside(s, now); hideBodies(); copyFade(s); return s; }
+    if (s < 2) { drawChimney(s - 1, dt); hideBodies(); copyFade(s); return s; }
+    // the room
+    if (!room) room = buildRoom();
+    const R = room.R;
+    cx.setTransform(1, 0, 0, 1, 0, 0); cx.drawImage(room.c, 0, 0);
+    const enter = clamp((s - 2) / .12); if (enter < 1) { cx.fillStyle = `rgba(255,200,140,${1 - enter})`; cx.fillRect(0, 0, cv.width, cv.height); }
+    // story beats inside the pounce chapter
+    const p = s - 3;
+    if (p < .06 && mode !== "play") reset();
+    if (mode === "play" && p > .1) { mode = "windup"; mt = 0; }
+    acc += Math.min(dt, .05); const h = 1 / 120;
+    while (acc >= h) { acc -= h; step(h, R); }
+    copyFade(s);
+    draw(R, now);
+    catEl.style.opacity = mode === "gone" ? 0 : fade; ballEl.style.opacity = fade;
+    return s;
+  }
+  function step(h, R) {
+    stepPlay(h, R);
+    const [lo, hi] = bounds(R);
+    if (mode === "windup") {                       // walk to the middle, crouch, wiggle, then go
+      mt += h; const mid = clamp((VW / 2 - R.ox) / R.k, lo + 40, hi - 40);
+      const ax = clamp((mid - cat.x) * 14 - cat.vx * 7, -2800, 2800); cat.vx += ax * h; cat.face = 1; integrateCat(h, lo - 400, hi + 400);
+      if (mt > 1.1 && cat.ground) { mode = "leap"; startLeap(R); }
+    } else if (mode === "leap") {
+      const L = leap; L.vy += G * h; L.X += L.vx * h; L.Y += L.vy * h; L.Z += L.vz * h;
+      if (L.Z <= L.Zg) { L.Z = L.Zg; mode = "stuck"; mt = 0; const P = project(R, L.X, L.Y - 100, L.Z); impact(P.x, P.y); }
+    } else if (mode === "stuck") {
+      mt += h; if (mt > .35) { mode = "slide"; const P = project(R, leap.X, leap.Y, leap.Z); slide = { x: P.x, y: P.y, vx: rnd(-20, 20), vy: 0, rot: 0, grip: .25, sc: leap.Z0 / leap.Z }; }
+    } else if (mode === "slide") {
+      // sliding down a vertical pane: gravity minus kinetic friction from her paw pads,
+      // with stick-slip — pads grab (static friction) for a moment, then let go with a squeak
+      const S = slide, g = 2400, mu = .45;
+      S.grip -= h;
+      if (S.grip > 0) { S.vy *= Math.exp(-30 * h); }
+      else { S.vy += g * (1 - mu) * h; if (Math.random() < h * 2.2 && S.vy > 120) { S.grip = rnd(.05, .12); squeak(); } }
+      S.vx += rnd(-60, 60) * h; S.vx *= Math.exp(-2 * h); S.x += S.vx * h; S.y += S.vy * h; S.rot += (S.vx * .0006 - S.rot) * 4 * h;
+      const hc = catHeight(R) * S.sc, w = hc * 240 / 262;
+      trails.push([S.x - w * .2, S.y - hc * .8, S.x + w * .2, S.y - hc * .8, w * .035]);
+      if (S.y - hc > VH + 20) { mode = "gone"; }
+    }
+  }
+  function project(R, X, Y, Z) { const f = 1000 / Z; return { x: R.ox + (leap.Xc + (X - leap.Xc) * f) * R.k, y: R.oy + (leap.Yc + (Y - leap.Yc) * f) * R.k, f }; }
+  function reset() {
+    mode = "play"; leap = slide = null; trails = []; uncrack(); mx.clearRect(0, 0, smear.width, smear.height);
+    cat.y = FLOOR; cat.vy = 0; cat.ground = true; catEl.style.zIndex = 13;
+  }
+  function impact(x, y) {
+    crack(x, y); catEl.style.zIndex = 30; cat.sq = .8; cat.sqv = 0;
+  }
+  function hideBodies() { catEl.style.opacity = 0; ballEl.style.opacity = 0; }
+  function draw(R, now) {
+    const toS = (x, y) => [R.ox + x * R.k, R.oy + y * R.k];
+    // ball (always in the room) + shadows on the floor
+    const [bx, by] = toS(ball.x, ball.y), br = ball.r * R.k;
+    ballEl.style.opacity = 1; ballEl.style.width = ballEl.style.height = br * 2 + "px";
+    ballEl.style.transform = `translate(${bx - br}px,${by - br}px) rotate(${ball.a}rad)`;
+    const shadow = (x, y, w) => { const hgt = clamp((FLOOR - y) / 400); const [sx, sy] = toS(x, FLOOR + 2);
+      cx.fillStyle = `rgba(0,0,0,${.28 * (1 - hgt)})`; cx.beginPath(); cx.ellipse(sx * DPR, sy * DPR, w * R.k * DPR * (1 - hgt * .5), 7 * R.k * DPR, 0, 0, 7); cx.fill(); };
+    shadow(ball.x, ball.y, 20);
+    catEl.style.opacity = mode === "gone" ? 0 : 1;
+    if (mode === "play" || mode === "windup") {
+      shadow(cat.x, cat.y, 62);
+      const [sx, sy] = toS(cat.x, cat.y);
+      let pose = cat.paw > 0 ? "paw" : !cat.ground ? "pounce" : Math.abs(cat.vx) > 140 ? "alert" : "sit";
+      let wig = 0;
+      if (mode === "windup") { pose = mt > .3 ? "alert" : "sit"; if (mt > .45) wig = Math.sin(now / 45) * .05; }
+      setPose(pose);
+      placeCat(sx, sy, R.k, clamp(cat.vx * .00035, -.18, .18) + wig, cat.face, 2 - cat.sq, cat.sq);
+      roomCat.look(cat.face * .5 + (ball.x - cat.x) / 300, (ball.y - (cat.y - 140)) / 300);
+      if (mode === "windup" && mt > .45) roomCat.look(0, .3);
+    } else if (mode === "leap") {
+      const L = leap, P = project(R, L.X, L.Y, L.Z);
+      setPose("pounce"); placeCat(P.x, P.y, R.k * P.f, 0, 1); roomCat.look(0, 0);
+    } else if (mode === "stuck") {
+      const P = project(R, leap.X, leap.Y, leap.Z), q = Math.sin(clamp(mt / .35) * Math.PI) * .08;
+      setPose("pounce"); placeCat(P.x, P.y, R.k * P.f, 0, 1, 1 + q, 1 - q);
+    } else if (mode === "slide") {
+      setPose("pounce"); placeCat(slide.x, slide.y, R.k * slide.sc, slide.rot, 1);
+      // paw-pad smears left on the glass as she slides
+      mx.setTransform(DPR, 0, 0, DPR, 0, 0); mx.lineCap = "round"; mx.strokeStyle = "rgba(235,240,255,.05)";
+      for (let i = Math.max(1, trails.length - 2); i < trails.length; i++) { const a = trails[i - 1], b = trails[i];
+        mx.lineWidth = b[4]; mx.beginPath(); mx.moveTo(a[0], a[1]); mx.lineTo(b[0], b[1]); mx.moveTo(a[2], a[3]); mx.lineTo(b[2], b[3]); mx.stroke(); }
+    }
+    // the words appear once she has slid past them
+    $("pounceCopy").style.opacity = mode === "gone" ? 1 : mode === "slide" ? clamp(((slide.y - catHeight(R) * slide.sc) / VH - .45) * 4) : 0;
+  }
+  function copyFade(s) {
+    $("wakeCopy").style.opacity = clamp(1 - (s - .35) / .3);
+    $("chimCopy").style.opacity = clamp(Math.min((s - 1.15) / .15, (1.8 - s) / .15));
+  }
+  function recolor() { roomCat.colors(colorsOf(cfg)); }
+  const api = { frame, recolor, get mode() { return mode; } }; window.__story = api; return api;
+})();
+
+
 // ---------------------------------------------------------------- main loop
 let px = 0, py = 0;
 addEventListener("pointermove", (e) => { px = e.clientX; py = e.clientY; }, { passive: true });
@@ -442,9 +809,8 @@ function frame(now) {
   sx.clearRect(0, 0, sc.width, sc.height); sx.fillStyle = "#FFF3D6";
   for (const s of stars) { sx.globalAlpha = .35 + .35 * Math.sin(now / 900 + s[3]); sx.fillRect(s[0] * sc.width, s[1] * sc.height, s[2] * devicePixelRatio, s[2] * devicePixelRatio); }
   sx.globalAlpha = 1;
-  // photo fades away as you leave the hero
-  const hp = clamp(y / (vh * .8));
-  $("photo").style.opacity = 1 - hp; $("photo").style.transform = `scale(${1 + hp * .08}) translateY(${-hp * 40}px)`;
+  const dt = Math.min(.05, (now - (frame.last || now)) / 1000); frame.last = now;
+  const storyS = Story.frame(now, dt);
   // find the two anchors around us
   let i = 0; while (i < anchors.length - 1 && anchors[i + 1].at <= y) i++;
   const A = anchors[i], B = anchors[Math.min(i + 1, anchors.length - 1)];
@@ -458,14 +824,8 @@ function frame(now) {
   let pose = (k > .5 ? b : a).pose;
   // chapter specifics
   if (id === "features") { const fi = Math.min(feats.length - 1, Math.floor(sp * feats.length)); if (fi !== featIdx) setFeat(fi); pose = feats[featIdx].dataset.pose; }
-  if (id === "pounce") {
-    const g = ease(clamp(sp / .7));
-    X = 50; S = lerp(mob ? .7 : 1, mob ? 2 : 2.2, g); Y = lerp(mob ? 30 : Y, mob ? 34 : 60, g); pose = sp > .25 ? "pounce" : "alert";
-    O *= 1 - .55 * clamp((sp - .55) / .2);   // she steps back behind the glass so the words read
-    if (sp > .55 && !cracked) crack();
-    $("pounceCopy").style.opacity = clamp((sp - .55) / .15);
-  } else { $("pounceCopy").style.opacity = 0; }
-  if ((id !== "pounce" || sp < .4) && cracked) uncrack();
+  if (storyS < 4.2) O = 0;                       // during the opening story she lives in the room, not the window
+  if (storyS > 4.4 && cracked) uncrack();
   const teamOn = id === "team";
   friends.forEach((f, j) => { f.el.style.left = (mob ? f.el.dataset.mx : f.el.dataset.x) + "%"; f.el.style.top = (mob ? 15 : f.el.dataset.y) + "%";
     f.el.classList.toggle("on", teamOn && sp > j * .18); f.m.look((px / innerWidth - .5) * 2, (py / vh - .5) * 2); });
@@ -495,7 +855,7 @@ $("cat").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key ===
 // ---------------------------------------------------------------- atelier
 function swatches(box, entries, key, nameEl, color) {
   box.innerHTML = entries.map(([n, c]) => `<label title="${n}"><input type="radio" name="${key}" value="${n}" ${cfg[key] === n ? "checked" : ""} aria-label="${n}"><span style="background:${color(c)}"></span></label>`).join("");
-  box.addEventListener("change", (e) => { cfg[key] = e.target.value; nameEl.textContent = cfg[key]; store.set(cfg); cat.colors(colorsOf(cfg)); gateCat.colors(colorsOf(cfg)); cat.pet(); });
+  box.addEventListener("change", (e) => { cfg[key] = e.target.value; nameEl.textContent = cfg[key]; store.set(cfg); cat.colors(colorsOf(cfg)); gateCat.colors(colorsOf(cfg)); Story.recolor(); cat.pet(); });
   nameEl.textContent = cfg[key];
 }
 swatches($("fur"), Object.entries(Mishti.FURS), "fur", $("furName"), (f) => `linear-gradient(135deg,${f.base} 45%,${f.patch} 46%)`);

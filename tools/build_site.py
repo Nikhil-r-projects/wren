@@ -78,6 +78,7 @@ def build():
         "__MASCOTS__": json.dumps(json.loads(mascots)), "__SPECIALISTS__": specs,
         "__UPDATED__": datetime.date.today().isoformat(),
         "__CAT__": (ROOT / "wren" / "data" / "cat" / "sheet.json").read_text(encoding="utf-8").replace("\n", ""),
+        "/*__STORY_ENGINE__*/": (SRC / "story_engine.js").read_text(encoding="utf-8"),
         "__COUNT_SPECIALISTS__": str(len(library.playbooks())), "__COUNT_REALITY__": str(len(library.realities())),
     }
 

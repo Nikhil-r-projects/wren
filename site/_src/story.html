@@ -33,9 +33,11 @@ a{color:var(--moon)}
 
 #sky{position:fixed;inset:0;background:radial-gradient(1200px 700px at 70% 10%,#3B2652 0%,transparent 60%),radial-gradient(900px 600px at 10% 90%,#1E2A4F 0%,transparent 60%),linear-gradient(#0E0B1E,#1A1230 60%,#120E24)}
 #stars{position:fixed;inset:0;width:100%;height:100%}
-#photo{position:fixed;inset:0;z-index:5;pointer-events:none;will-change:opacity,transform}
-#photo img{position:absolute;right:0;top:0;height:100%;width:min(62vw,100%);object-fit:cover;object-position:50% 30%}
-#photo::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#120E24 34%,rgba(18,14,36,.55) 52%,rgba(18,14,36,0) 72%),linear-gradient(0deg,#120E24 0%,rgba(18,14,36,0) 30%)}
+#world,#smear{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#world{z-index:4} #smear{z-index:44}
+#roomCat{position:fixed;left:0;top:0;z-index:13;pointer-events:none;transform-origin:50% 97.5%;opacity:0;will-change:transform}
+#ball{position:fixed;left:0;top:0;z-index:14;pointer-events:none;opacity:0;will-change:transform}
+.story .sticky{pointer-events:none}
 body.crt::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:60;background:repeating-linear-gradient(rgba(0,0,0,0) 0 2px,rgba(0,0,0,.18) 2px 3px)}
 
 /* Mishti's stage: a night window she sits in, moved by scroll */
@@ -151,8 +153,6 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
 #gate.ready .choose{opacity:1}
 .copy,.board{min-width:0;width:100%}
 @media (max-width:720px){
-  #photo img{width:100%;object-position:60% 20%}
-  #photo::after{background:linear-gradient(0deg,#120E24 36%,rgba(18,14,36,.4) 62%,rgba(18,14,36,.1) 100%)}
   #stage{--w:min(58vw,300px)}
   section.chap{align-items:flex-end;padding-bottom:10vh}section.chap.tall{align-items:flex-start;padding-bottom:0}.copy.right{margin-left:0}
   section.tall>.sticky{align-items:flex-end;padding-bottom:8vh}h2{font-size:clamp(40px,11vw,64px)}.feat .n{font-size:22px}.feat button{padding:9px 0}.cmd span{min-width:84px}
@@ -165,7 +165,10 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
 <a class="skip" href="#install">Skip to install</a>
 <div id="sky" aria-hidden="true"></div>
 <canvas id="stars" aria-hidden="true"></canvas>
-<div id="photo" aria-hidden="true"><img alt="" src="https://images.unsplash.com/photo-1698170923464-e46a80163f0c?w=1400&amp;q=80&amp;auto=format&amp;fit=crop" fetchpriority="high"></div>
+<canvas id="world" aria-hidden="true"></canvas>
+<div id="roomCat" aria-hidden="true"></div>
+<svg id="ball" viewBox="-20 -20 40 40" aria-hidden="true"><circle r="18" fill="#FF7A6B" stroke="#4A2E22" stroke-width="2.5"/><path d="M-16 -6 Q0 -14 16 -6 M-17 2 Q0 -6 17 2 M-14 10 Q0 2 14 10 M-4 -17 Q8 0 -4 17" fill="none" stroke="#C94F45" stroke-width="2"/><path d="M15 8 Q24 14 22 22" fill="none" stroke="#FF7A6B" stroke-width="2.5" stroke-linecap="round"/></svg>
+<canvas id="smear" aria-hidden="true"></canvas>
 
 <div id="stage" aria-hidden="true">
   <svg id="window" viewBox="0 0 320 400" preserveAspectRatio="none">
@@ -208,17 +211,23 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
 <div class="ctl"><button type="button" id="snd" aria-pressed="false" aria-label="Sound">♪</button><button type="button" id="crtBtn" aria-pressed="false" aria-label="Scanline effect">▤</button></div>
 
 <main id="main" tabindex="-1">
-  <section class="chap" id="wake" data-hour="0" data-label="Asleep" aria-labelledby="t-wake">
-    <div class="copy">
+  <section class="chap tall story" id="wake" data-hour="0" data-label="Night" aria-labelledby="t-wake" style="min-height:220vh">
+    <div class="sticky"><div class="copy" id="wakeCopy">
       <p class="kicker">Wren, the hackathon co-pilot</p>
       <h1 id="t-wake">Mishti</h1>
       <p class="lede">A cat that lives on your desktop, reads the research, argues with your idea, and keeps your team's code fitting together.</p>
-    </div>
-    <a class="cue" href="#hour">Scroll and she climbs into your window ↓</a>
+      <a class="cue" href="#chimney" style="position:static;display:inline-block;margin-top:26px">Scroll: we're going down the chimney ↓</a>
+    </div></div>
   </section>
 
-  <section class="chap" id="hour" data-hour="1" data-label="Awake" aria-labelledby="t-hour">
-    <div class="copy right shade">
+  <section class="chap tall story" id="chimney" data-hour="0" data-label="Chimney" aria-labelledby="t-chim" style="min-height:240vh">
+    <div class="sticky" style="justify-content:center;text-align:center"><div class="copy" id="chimCopy" style="max-width:760px;opacity:0">
+      <h2 id="t-chim" style="font-size:clamp(40px,6vw,84px)">23:58. Somewhere a team is still debugging.</h2>
+    </div></div>
+  </section>
+
+  <section class="chap tall story" id="hour" data-hour="1" data-label="Play" aria-labelledby="t-hour" style="min-height:240vh">
+    <div class="sticky"><div class="copy right shade">
       <h2 id="t-hour">Built for the hour <em>before</em> the deadline</h2>
       <ul class="facts">
         <li>Free, open source, runs on the Claude plan you already have</li>
@@ -226,7 +235,14 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
         <li>Reads 100+ papers and 50+ other sources before she answers</li>
         <li>Keeps 4–5 people's code merging cleanly</li>
       </ul>
-    </div>
+    </div></div>
+  </section>
+
+  <section class="chap tall story" id="pounce" data-hour="3" data-label="Pounce" aria-labelledby="t-pounce" style="min-height:300vh">
+    <div class="sticky" style="justify-content:center;text-align:center"><div class="copy" style="opacity:0;max-width:900px" id="pounceCopy">
+      <h2 id="t-pounce" style="font-size:clamp(84px,17vw,250px)"><span class="glitch" data-t="Crack.">Crack.</span></h2>
+      <p class="lede" style="margin:18px auto 0">That's your riskiest assumption breaking at hour 2, not at hour 23 in front of the judges.</p>
+    </div></div>
   </section>
 
   <section class="chap tall" id="features" data-hour="2" data-label="Research" aria-labelledby="t-feat" style="min-height:330vh">
@@ -239,13 +255,6 @@ footer{position:relative;z-index:20;padding:40px clamp(20px,6vw,90px) 90px;color
         <li data-pose="happy"><button type="button"><span class="h">H+23</span><span class="n">Let's play</span><span class="d">Laser, yarn ball, toy mouse. Always the last item in her menu, because it's 3 a.m.</span></button></li>
         <li data-pose="sit"><button type="button"><span class="h">Day 0</span><span class="n">One command to set up</span><span class="d">Agree to the terms once; she connects your AI brain, Claude Code and VS Code, and starts at login. <code>wren setup</code></span></button></li>
       </ul>
-    </div></div>
-  </section>
-
-  <section class="chap tall" id="pounce" data-hour="3" data-label="Pounce" aria-labelledby="t-pounce" style="min-height:230vh">
-    <div class="sticky" style="justify-content:center;text-align:center"><div class="copy" style="opacity:0;max-width:900px" id="pounceCopy">
-      <h2 id="t-pounce" style="font-size:clamp(84px,17vw,250px)"><span class="glitch" data-t="Crack.">Crack.</span></h2>
-      <p class="lede" style="margin:18px auto 0">That's your riskiest assumption breaking at hour 2, not at hour 23 in front of the judges.</p>
     </div></div>
   </section>
 
@@ -337,13 +346,16 @@ function crackSound() {
   const s = ac.createBufferSource(), g = ac.createGain(); g.gain.value = .35; s.buffer = b; s.connect(g).connect(ac.destination); s.start();
   tone(140, 40, .4, "square", .12);
 }
+const thump = (v) => tone(170, 60, .12, "sine", v);
+const tap = () => tone(900, 500, .05, "triangle", .05);
+const squeak = () => tone(1500, 2100, .07, "square", .025);
 function setSound(on) { soundOn = on; $("snd").setAttribute("aria-pressed", String(on)); if (on) { ac = ac || new AudioContext(); ac.resume(); } }
 $("snd").onclick = () => setSound(!soundOn);
 $("crtBtn").onclick = () => { const on = document.body.classList.toggle("crt"); $("crtBtn").setAttribute("aria-pressed", String(on)); };
 
 // ---------------------------------------------------------------- gate
 let ready = false;
-const img = $("photo").querySelector("img");
+const img = new Image(); img.src = "https://images.unsplash.com/photo-1698170923464-e46a80163f0c?w=500&q=75&auto=format&fit=crop";
 let pct = 0; const pctTimer = setInterval(() => { pct = Math.min(pct + 3 + Math.random() * 6, ready ? 100 : 92); $("pct").textContent = Math.round(pct) + "%"; if (pct >= 100) { clearInterval(pctTimer); $("gate").classList.add("ready"); } }, 70);
 const loaded = () => { ready = true; };
 if (img.complete) loaded(); else { img.addEventListener("load", loaded); img.addEventListener("error", loaded); }
@@ -366,9 +378,10 @@ sizeStars(); addEventListener("resize", sizeStars);
 // x,y = centre of her window as % of the viewport, s = scale, w = window opacity
 const SHOTS = {
   wake:    { x: 76, y: 70, s: .6, o: 0, w: 1, pose: "sleep" },
-  hour:    { x: 27, y: 56, s: 1, o: 1, w: 1, pose: "sit" },
+  chimney: { x: 76, y: 70, s: .6, o: 0, w: 1, pose: "sleep" },
+  hour:    { x: 27, y: 56, s: 1, o: 0, w: 1, pose: "sit" },
   features:{ x: 72, y: 54, s: 1.05, o: 1, w: 1, pose: "work" },
-  pounce:  { x: 50, y: 52, s: 1, o: 1, w: 0, pose: "alert" },
+  pounce:  { x: 50, y: 52, s: .8, o: 0, w: 1, pose: "sit" },
   team:    { x: 74, y: 52, s: .78, o: 1, w: 0, pose: "sit" },
   atelier: { x: 72, y: 54, s: 1.1, o: 1, w: 1, pose: "sit" },
   spec:    { x: 26, y: 58, s: .85, o: 1, w: 1, pose: "groom" },
@@ -396,8 +409,8 @@ setFeat(0);
 
 // ---------------------------------------------------------------- crack
 let cracked = false;
-function crack() {
-  cracked = true; const W = innerWidth, H = innerHeight, cx = W / 2, cy = H * .48, svg = $("crack");
+function crack(cx = innerWidth / 2, cy = innerHeight * .48) {
+  cracked = true; const W = innerWidth, H = innerHeight, svg = $("crack");
   let d = "";
   for (let k = 0; k < 11; k++) {
     let a = k / 11 * Math.PI * 2 + Math.random() * .4, x = cx, y = cy, path = `M${x} ${y}`;
@@ -408,7 +421,11 @@ function crack() {
   d += `<circle cx="${cx}" cy="${cy}" r="26" fill="none" stroke="#CFE3FF" stroke-width="2" opacity=".8"/>`;
   svg.innerHTML = d;
   requestAnimationFrame(() => svg.querySelectorAll("path").forEach((p, i) => { p.style.transition = `stroke-dashoffset ${reduce ? 0 : .5 + i * .03}s ease-out`; p.style.strokeDashoffset = 0; }));
-  if (!reduce) { document.body.classList.remove("shake"); void document.body.offsetWidth; document.body.classList.add("shake"); $("flash").animate([{ opacity: .7 }, { opacity: 0 }], 380); }
+  if (!reduce) {                 // shake the layers, not <body>: a transform on body would re-anchor every fixed layer to the page
+    const kf = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ transform: `translate(${i === 6 ? 0 : (Math.random() - .5) * 22 * (1 - i / 6)}px,${i === 6 ? 0 : (Math.random() - .5) * 14 * (1 - i / 6)}px)` }));
+    ["world", "main", "crack", "smear"].forEach((id) => $(id).animate(kf, { duration: 550, easing: "cubic-bezier(.36,.07,.19,.97)" }));
+    $("flash").animate([{ opacity: .7 }, { opacity: 0 }], 380);
+  }
   crackSound();
 }
 function uncrack() { cracked = false; $("crack").innerHTML = ""; }
@@ -431,6 +448,8 @@ const ticks = secs.map((s) => +s.dataset.hour);
 $("clockTicks").innerHTML = secs.map((s, i) => `<span class="t" style="top:${i / (secs.length - 1) * 100}%">${s.dataset.label}</span>`).join("");
 const tickEls = [...document.querySelectorAll("#clockTicks .t")];
 
+/*__STORY_ENGINE__*/
+
 // ---------------------------------------------------------------- main loop
 let px = 0, py = 0;
 addEventListener("pointermove", (e) => { px = e.clientX; py = e.clientY; }, { passive: true });
@@ -442,9 +461,8 @@ function frame(now) {
   sx.clearRect(0, 0, sc.width, sc.height); sx.fillStyle = "#FFF3D6";
   for (const s of stars) { sx.globalAlpha = .35 + .35 * Math.sin(now / 900 + s[3]); sx.fillRect(s[0] * sc.width, s[1] * sc.height, s[2] * devicePixelRatio, s[2] * devicePixelRatio); }
   sx.globalAlpha = 1;
-  // photo fades away as you leave the hero
-  const hp = clamp(y / (vh * .8));
-  $("photo").style.opacity = 1 - hp; $("photo").style.transform = `scale(${1 + hp * .08}) translateY(${-hp * 40}px)`;
+  const dt = Math.min(.05, (now - (frame.last || now)) / 1000); frame.last = now;
+  const storyS = Story.frame(now, dt);
   // find the two anchors around us
   let i = 0; while (i < anchors.length - 1 && anchors[i + 1].at <= y) i++;
   const A = anchors[i], B = anchors[Math.min(i + 1, anchors.length - 1)];
@@ -458,14 +476,8 @@ function frame(now) {
   let pose = (k > .5 ? b : a).pose;
   // chapter specifics
   if (id === "features") { const fi = Math.min(feats.length - 1, Math.floor(sp * feats.length)); if (fi !== featIdx) setFeat(fi); pose = feats[featIdx].dataset.pose; }
-  if (id === "pounce") {
-    const g = ease(clamp(sp / .7));
-    X = 50; S = lerp(mob ? .7 : 1, mob ? 2 : 2.2, g); Y = lerp(mob ? 30 : Y, mob ? 34 : 60, g); pose = sp > .25 ? "pounce" : "alert";
-    O *= 1 - .55 * clamp((sp - .55) / .2);   // she steps back behind the glass so the words read
-    if (sp > .55 && !cracked) crack();
-    $("pounceCopy").style.opacity = clamp((sp - .55) / .15);
-  } else { $("pounceCopy").style.opacity = 0; }
-  if ((id !== "pounce" || sp < .4) && cracked) uncrack();
+  if (storyS < 4.2) O = 0;                       // during the opening story she lives in the room, not the window
+  if (storyS > 4.4 && cracked) uncrack();
   const teamOn = id === "team";
   friends.forEach((f, j) => { f.el.style.left = (mob ? f.el.dataset.mx : f.el.dataset.x) + "%"; f.el.style.top = (mob ? 15 : f.el.dataset.y) + "%";
     f.el.classList.toggle("on", teamOn && sp > j * .18); f.m.look((px / innerWidth - .5) * 2, (py / vh - .5) * 2); });
@@ -495,7 +507,7 @@ $("cat").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key ===
 // ---------------------------------------------------------------- atelier
 function swatches(box, entries, key, nameEl, color) {
   box.innerHTML = entries.map(([n, c]) => `<label title="${n}"><input type="radio" name="${key}" value="${n}" ${cfg[key] === n ? "checked" : ""} aria-label="${n}"><span style="background:${color(c)}"></span></label>`).join("");
-  box.addEventListener("change", (e) => { cfg[key] = e.target.value; nameEl.textContent = cfg[key]; store.set(cfg); cat.colors(colorsOf(cfg)); gateCat.colors(colorsOf(cfg)); cat.pet(); });
+  box.addEventListener("change", (e) => { cfg[key] = e.target.value; nameEl.textContent = cfg[key]; store.set(cfg); cat.colors(colorsOf(cfg)); gateCat.colors(colorsOf(cfg)); Story.recolor(); cat.pet(); });
   nameEl.textContent = cfg[key];
 }
 swatches($("fur"), Object.entries(Mishti.FURS), "fur", $("furName"), (f) => `linear-gradient(135deg,${f.base} 45%,${f.patch} 46%)`);
