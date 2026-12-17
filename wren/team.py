@@ -400,13 +400,13 @@ def snake(s: str) -> str:
 EID = r"[a-z_][a-z0-9_]{0,80}"   # endpoint ids are also file names (mocks/<id>.json): no ../, bounded length
 
 
-def endpoint_id(s: str, default: str = "new_endpoint", tag: bool = False) -> str:
+def endpoint_id(s: str, default: str = "new_endpoint", tag: bool = False, key: str = "") -> str:
     """An endpoint id that change files will accept when they are read back (see EID). When the name had to be
     shortened or prefixed (or tag=True), a short hash of the full input keeps two different paths from sharing an id."""
     base = snake(s) or default
     e = base if re.match(r"[a-z_]", base) else "ep_" + base
     if tag or e != base or len(e) > 81:
-        h = hashlib.sha1(s.encode("utf-8")).hexdigest()[:8]
+        h = hashlib.sha1((key or s).encode("utf-8")).hexdigest()[:8]  # key: the full path, when one exists
         e = f"{e[:72].rstrip('_')}_{h}"
     return e
 
@@ -1270,11 +1270,12 @@ def feature(desc: str, sender: str | None = None, path=None) -> dict:
     elif newpath:
         p = newpath.group(1).rstrip(".,")
         raw_id = p.replace("/api/", "").replace("{id}", "").replace("/", "_")
-        eid = endpoint_id(raw_id)
+        eid = endpoint_id(raw_id, key=p)
         meth = "POST" if re.search(r"\b(create|submit|send|upload|post|add)\b", desc, re.I) else "GET"
+        norm = lambda x: "/" + str(x or "").strip("/")  # noqa: E731
         same = next((e for e in plan["endpoints"] if e["id"] == eid), None)
-        if same and same.get("path") != p:  # a different path whose name came out the same: give it its own id
-            eid = endpoint_id(raw_id, tag=True)
+        if same and norm(same.get("path")) != norm(p):  # a different path whose name came out the same
+            eid = endpoint_id(raw_id, tag=True, key=p)  # hashed from the full path, so it's that path's own id
         if eid in have:
             change.append(f"`{eid}()` is already in the contract")
         else:

@@ -1588,6 +1588,11 @@ class TeamTogether(unittest.TestCase):
         paths = {e["path"] for e in team.load(self.lead)["endpoints"]}
         for p in (long + "/one", long + "/two", "/api/1", "/api/ep_1"):
             self.assertIn(p, paths)                                                    # none dropped as "already there"
+        for p in ("/api/foo/bar", "/api/foo_bar", "/api/foo/{id}bar"):                  # all snake to foo_bar
+            team.feature("need " + p, "Perry", self.lead)
+        paths = {e["path"] for e in team.load(self.lead)["endpoints"]}
+        for p in ("/api/foo/bar", "/api/foo_bar", "/api/foo/{id}bar"):
+            self.assertIn(p, paths)
         note = self.a / ".wren-team/feed/unshared-note.md"
         note.parent.mkdir(parents=True, exist_ok=True)
         note.write_text("only copy", encoding="utf-8")
