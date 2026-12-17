@@ -367,10 +367,12 @@ def _cmd_team(a):
             print(DIM("   Not pushed (--no-push): commit and push .wren-team/ yourself."))
             return
         problem = team.publish(paths, msg, a.project)
-        print(f"   ⚠ {problem}" if problem else DIM("   Shared with the team (pushed to main)."))
+        if problem:  # saved here, but teammates can't see it: say so and fail, so scripts notice
+            raise SystemExit(f"   ⚠ Saved on this machine but NOT shared: {problem}")
+        print(DIM("   Shared with the team (pushed to main)."))
 
     def status_file(name):
-        return team.root(a.project) / team.TEAM_DIR / "status" / f"{team.snake(name)}.json"
+        return team.status_path(team.root(a.project), name)
     cfg = config.load()
     me = a.me or os.environ.get("WREN_ME") or cfg.get("team", {}).get("me") or ""
     need_me = 'who are you? add --me <your name>   (or once: wren team join --me <name>)'
@@ -442,16 +444,16 @@ def _cmd_team(a):
     elif a.action == "claim":
         if not me or not a.text:
             raise SystemExit('usage: wren team claim <task-id or "what you are starting"> --me <name> [--force]')
-        if not a.no_push:
-            team.sync(me, a.project)  # compare against the newest claims, not yesterday's
-        r = team.claim(me, " ".join(a.text), a.project, force=a.force)
+        r = team.claim_and_share(me, " ".join(a.text), a.project, force=a.force, push=not a.no_push)
         for c in r["conflicts"]:
             print(f"⚠ {c}")
-        if r["ok"]:
-            print(f"{OK} Claimed {r['task'] or r['what'][:60]}.")
-            share([status_file(me)], f"{me} started {r['task'] or r['what'][:50]}")
-        else:
-            raise SystemExit("Not claimed — talk to them first, or add --force if it really is different work.")
+        if not r["ok"]:
+            raise SystemExit(r["problem"] or "Not claimed — talk to them first, or add --force if it really is different work.")
+        print(f"{OK} Claimed {r['task'] or r['what'][:60]}.")
+        if r["problem"]:
+            raise SystemExit(f"   ⚠ Saved on this machine but NOT shared: {r['problem']}")
+        print(DIM("   Shared with the team (pushed to main)." if r["shared"] else
+                  "   Not pushed (--no-push): commit and push .wren-team/ yourself."))
     elif a.action == "release":
         if not me:
             raise SystemExit(need_me)

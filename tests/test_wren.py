@@ -1250,9 +1250,62 @@ class TeamTogether(unittest.TestCase):
         self.assertIn("Ravi: re-1", p)                                     # sees what teammates are on
         self.assertIn("docs/", p)
         self.assertIn(f"wren team done {r['task_id']}", p)
-        self.assertIn(team.sync("Meera", self.lead, pull=False)["new"].split("\n")[0][:3], "## ")
+        new = team.sync("Meera", self.lead, pull=False)["new"]
+        self.assertTrue(new.startswith("## "), new)
+        self.assertIn(r["task_id"], new)
 
     def test_hook_does_not_block_without_wren(self):
         h = team.install_hook(self.lead).read_text()
         self.assertIn("command -v wren", h)
         self.assertIn("WREN_SKIP_HOOK", h)
+
+    def test_published_files_dont_block_the_next_pull(self):
+        r = team.claim_and_share("Ravi", "re-1", self.b)
+        self.assertTrue(r["shared"], r)
+        self.assertIn("ravi.json", self.g("ls-files", "--others", cwd=self.b).stdout)   # untracked here, on main there
+        team.assign("Ravi", "extra job", sender="Perry", path=self.lead)
+        self.push(self.lead, "lead")
+        s = team.sync("Ravi", self.b)                                                  # used to abort the pull
+        self.assertEqual(s["problem"], "")
+        self.assertIn("extra job", s["new"])
+        self.assertTrue(any(c["task"] == "re-1" for c in team.status_of(self.b, "Ravi")["claims"]))
+
+    def test_task_branch_sees_claims_published_to_main(self):
+        self.g("checkout", "-q", "-b", "meera/pi-1", cwd=self.a)
+        self.assertTrue(team.claim_and_share("Ravi", "write the checkpoint and resume logic", self.b)["shared"])
+        team.sync("Meera", self.a)
+        r = team.claim("Meera", "checkpoint and resume logic", self.a)
+        self.assertFalse(r["ok"])
+
+    def test_claim_race_is_rechecked_at_publish(self):
+        team.sync("Ravi", self.b)
+        team.sync("Meera", self.a)
+        mine = team.claim("Ravi", "write the checkpoint and resume logic", self.b)     # both pass the local check
+        theirs = team.claim("Meera", "checkpoint and resume logic for jobs", self.a)
+        self.assertTrue(mine["ok"] and theirs["ok"])
+        self.assertEqual(team.publish([team.status_path(self.b, "Ravi")], "r", self.b), "")
+        check = lambda: "CONFLICT: x" if team.claim_conflicts(team.load(self.a), "Meera", "", theirs["what"]) else ""  # noqa: E731
+        self.assertTrue(team.publish([team.status_path(self.a, "Meera")], "m", self.a, check=check).startswith("CONFLICT"))
+
+    def test_bad_input_is_rejected_or_skipped(self):
+        with self.assertRaises(ValueError):
+            team.parse_members("Anne-Marie:agents, Anne Marie:pitch")
+        with self.assertRaises(ValueError):
+            team.assign("Meera", "x", due="by .h", path=self.lead)
+        for sub in ("status", "changes"):
+            (self.lead / ".wren-team" / sub).mkdir(parents=True, exist_ok=True)
+        (self.lead / ".wren-team/status/ravi.json").write_text("[]", encoding="utf-8")
+        (self.lead / ".wren-team/changes/x.json").write_text('{"id": "z", "ops": []}', encoding="utf-8")
+        self.assertIn("Ravi", team.board(self.lead))                                   # still renders
+
+    def test_same_role_twice_and_reinit(self):
+        d = self.d / "two"
+        d.mkdir()
+        team.init("x", "Asha:agents,Ravi:agents", stack="agents", path=d)
+        self.assertTrue(team.claim("Asha", "ag-1", d)["ok"])
+        self.assertTrue(team.claim("Ravi", "ag-1", d)["ok"])                          # his own ag-1, not Asha's
+        team.done("Asha", "ag-1", d)
+        team.init("y", "Asha:agents,Ravi:agents", stack="agents", path=d)            # replaced plan: old records ignored
+        self.assertFalse(any(t["done"] for t in team.load(d)["tasks"]["Asha"]))
+        mocks = json.loads((d / ".wren-team/mocks/list_runs.json").read_text(encoding="utf-8"))
+        self.assertIn("run_id", mocks["items"][0])

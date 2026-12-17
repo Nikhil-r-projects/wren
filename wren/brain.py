@@ -311,7 +311,9 @@ class Brain:
         who = os.environ.get("WREN_ME", "")
         if not who:
             from wren.config import load as load_cfg
-            who = load_cfg().get("team", {}).get("me", "")
+            team_cfg = load_cfg().get("team")
+            who = team_cfg.get("me", "") if isinstance(team_cfg, dict) else ""
+        who = who if isinstance(who, str) else ""  # e.g. `wren config set team.me 123` stores a number
         who = re.sub(r"[^a-z0-9]+", "-", who.lower()).strip("-")
         # one file per person per day: teammates' notes are committed and shared, and never conflict
         p = d / f"{time.strftime('%Y-%m-%d')}{'-' + who if who else ''}.md"

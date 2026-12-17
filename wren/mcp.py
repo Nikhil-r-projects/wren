@@ -191,15 +191,25 @@ class Server:
 
     def team_claim(self, what, me=""):
         from wren import team
-        r = team.claim(self._me(me), what, self._root())
+        r = team.claim_and_share(self._me(me), what, self._root())
         if not r["ok"]:
+            if r["problem"]:
+                return f"NOT claimed: {r['problem']}"
             return "NOT claimed — someone is already on this:\n" + "\n".join(f"- {c}" for c in r["conflicts"]) + \
                 "\nPick another task (team_board) or ask the teammate."
-        return f"Claimed {r['task'] or r['what'][:80]}. Commit .wren-team/status/ with your next push."
+        if r["problem"]:
+            return (f"Claimed {r['task'] or r['what'][:80]} on this machine only — teammates CAN'T see it yet ({r['problem']}). "
+                    "Commit and push .wren-team/status/ now.")
+        return f"Claimed {r['task'] or r['what'][:80]} and shared it with the team (pushed to main)."
 
     def team_done(self, task_id, me=""):
         from wren import team
-        return "Marked done." if team.done(self._me(me), task_id, self._root()) else f"No task {task_id} for this teammate."
+        r = self._root()
+        if not team.done(self._me(me), task_id, r):
+            return f"No task {task_id} for this teammate."
+        problem = team.publish([team.status_path(r, self._me(me))], f"{self._me(me)} finished {task_id}", r)
+        return ("Marked done and shared with the team." if not problem else
+                f"Marked done on this machine only — teammates can't see it yet ({problem}). Commit and push .wren-team/status/.")
 
     def team_announce(self, message, to="team", me=""):
         from wren import team
