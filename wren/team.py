@@ -311,9 +311,16 @@ class _Locked:
             pass
 
 
+def _restore_parked_status(r: Path, name: str) -> None:
+    rel = f"{TEAM_DIR}/status/{snake(name)}.json"
+    if (_parking(r) / rel).exists():
+        _unpark(r, [rel])  # the newer copy (by rev) stays in place; the other is kept under .wren/team-kept/
+
+
 def update_status(r: Path, name: str, change) -> dict:
     """Read your status, apply change(st) and save — under a lock, so two commands can't lose each other's edit."""
     with _Locked(r, name):
+        _restore_parked_status(r, name)  # a killed sync may hold your newest status: build on it, not past it
         st = status_of(r, name, (load(r, raw=True) or {}).get("plan_id", ""))
         out = change(st)
         save_status(r, name, st)
@@ -1740,6 +1747,51 @@ def claim(me: str, what: str, path=None, force: bool = False) -> dict:
     return {"ok": True, "conflicts": conflicts, "task": tid, "owner": owner, "what": text, "me": me}
 
 
+def _claim_key(c: dict) -> tuple:
+    return (c.get("task", ""), c.get("owner", ""), c.get("what", ""))
+
+
+def _claim_check(r: Path, parent: str, payload: dict, ours: tuple | None = None, force: bool = False) -> str:
+    """Every claim a status file would newly put on main (not already there at `parent`) must not overlap a teammate's
+    claim on that same commit. Runs for every status publication, whichever command publishes it. `ours` with
+    force=True skips only that one claim; an overlap on `ours` comes back as 'CONFLICT: …' so the caller can roll it back."""
+    plan = None
+    for rel, data in payload.items():
+        if not rel.startswith(f"{TEAM_DIR}/status/"):
+            continue
+        try:
+            sent = json.loads(data.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue  # not readable: nothing that could overlap
+        claims = [c for c in _list(sent.get("claims") if isinstance(sent, dict) else None) if isinstance(c, dict)]
+        if not claims:
+            continue
+        plan = plan or load(r)
+        if not plan:
+            return ""
+        pid = plan.get("plan_id", "")
+        handle = rel.rsplit("/", 1)[-1][:-len(".json")]
+        name = next((m["name"] for m in plan["members"] if m.get("handle") == handle or snake(m["name"]) == handle), handle)
+        for other in plan["status"]:  # teammates' claims exactly as on the commit this one lands on
+            if other != name:
+                st = status_at(r, parent, other, pid)
+                if st is None:
+                    return f"couldn't read {other}'s claims on main, so nothing was shared — try again"
+                plan["status"][other] = st
+        on_main = {_claim_key(x) for x in (status_at(r, parent, name, pid) or {}).get("claims", [])}
+        for c in claims:
+            k = _claim_key(c)
+            if k in on_main or (force and k == ours):
+                continue  # already shared (checked then), or this claim was forced on purpose
+            hit = claim_conflicts(plan, name, c.get("task", ""), c.get("what", ""), c.get("owner", ""))
+            if hit and k == ours:
+                return "CONFLICT: " + "; ".join(hit)
+            if hit:
+                return (f"{name}'s status holds an unshared claim ({c.get('task') or c.get('what', '')[:50]}) that a "
+                        "teammate has on main now. Nothing was shared: release it (`wren team release`) and retry")
+    return ""
+
+
 def claim_and_share(me: str, what: str, path=None, force: bool = False, push: bool = True) -> dict:
     """claim() + make it visible: refresh first, then publish to main, re-checking against the exact commit the
     claim lands on, so two people who claim the same work in the same minute can't both win."""
@@ -1757,32 +1809,7 @@ def claim_and_share(me: str, what: str, path=None, force: bool = False, push: bo
     name = res["me"]
 
     def check(parent, payload):
-        plan = load(r)
-        pid = plan.get("plan_id", "")
-        for other in plan["status"]:  # teammates' claims exactly as on the commit this one lands on
-            if other != name:
-                st = status_at(r, parent, other, pid)
-                if st is None:
-                    return f"couldn't read {other}'s claims on main, so nothing was shared — try again"
-                plan["status"][other] = st
-        try:  # the claims actually being published, not whatever the file says by now
-            sent = json.loads(next(iter(payload.values())).decode("utf-8"))
-        except (ValueError, UnicodeDecodeError, StopIteration):
-            sent = {}
-        sent = [c for c in _list(sent.get("claims") if isinstance(sent, dict) else None) if isinstance(c, dict)]
-        on_main = (status_at(r, parent, name, pid) or {}).get("claims", [])
-        key = lambda c: (c.get("task", ""), c.get("owner", ""), c.get("what", ""))  # noqa: E731
-        ours = (res["task"], res["owner"], res["what"])
-        for c in sent:
-            if key(c) in {key(x) for x in on_main} or (force and key(c) == ours):
-                continue  # already shared (checked then), or this claim was forced on purpose
-            hit = claim_conflicts(plan, name, c.get("task", ""), c.get("what", ""), c.get("owner", ""))
-            if hit and key(c) == ours:
-                return "CONFLICT: " + "; ".join(hit)
-            if hit:
-                return (f"your status also holds an unshared claim ({c.get('task') or c.get('what', '')[:50]}) that a "
-                        "teammate has on main now. Nothing was shared: release it (`wren team release`) and retry")
-        return ""
+        return _claim_check(r, parent, payload, ours=(res["task"], res["owner"], res["what"]), force=force)
 
     problem = publish([status_path(r, name)], f"{name} started {res['task'] or res['what'][:50]}", r, check=check)
     if problem.startswith("CONFLICT: "):  # a teammate got there first: take our claim back
@@ -2046,7 +2073,8 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
             parent = run("rev-parse", "--verify", f"origin/{branch}^{{commit}}").stdout.strip()
             if not parent:
                 return f"origin has no {branch} branch yet — push it once, then retry"
-            problem = _publish_guard(r, parent, payload) or (check(parent, payload) if check else "")
+            problem = _publish_guard(r, parent, payload) or (check(parent, payload) if check else "") \
+                or _claim_check(r, parent, payload)  # every status publication, not only `claim`
             if problem:
                 return problem
             if run("read-tree", parent, use_index=True).returncode != 0:

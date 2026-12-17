@@ -1663,6 +1663,24 @@ class TeamTogether(unittest.TestCase):
         staged = real(["git", "diff", "--cached", "--name-only"], cwd=self.b, capture_output=True, text=True).stdout
         self.assertIn("src.txt", staged)                                               # still staged, not "deleted"
 
+    def test_round11_parked_status_is_built_on_and_every_publish_checks_claims(self):
+        import io
+        from contextlib import redirect_stderr
+        st = team.status_path(self.a, "Ravi")
+        st.parent.mkdir(parents=True, exist_ok=True)
+        self.g("rm", "-q", "--cached", "--ignore-unmatch", str(st.relative_to(self.a)), cwd=self.a)
+        pid = team.load(self.a)["plan_id"]
+        st.write_text(json.dumps({"plan": pid, "rev": 10, "claims": [], "done": ["re-1"]}), encoding="utf-8")
+        team._park_untracked(self.a)                                                   # killed: re-1 only parked
+        with redirect_stderr(io.StringIO()):
+            team.done("Ravi", "re-3", self.a)
+        done = json.loads(st.read_text(encoding="utf-8"))["done"]
+        self.assertEqual(sorted(done), ["re-1", "re-3"])                               # earlier completion kept
+        self.assertTrue(team.claim_and_share("Meera", "checkpoint resume", self.b)["shared"])
+        team.claim("Ravi", "checkpoint resume", self.a, force=True)                    # local only, overlapping
+        problem = team.publish([st], "Ravi finished re-3", self.a)                     # the `done` route: no check=
+        self.assertIn("unshared claim", problem)
+
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")
