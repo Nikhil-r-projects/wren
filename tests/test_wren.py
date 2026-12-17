@@ -1284,7 +1284,7 @@ class TeamTogether(unittest.TestCase):
         theirs = team.claim("Meera", "checkpoint and resume logic for jobs", self.a)
         self.assertTrue(mine["ok"] and theirs["ok"])
         self.assertEqual(team.publish([team.status_path(self.b, "Ravi")], "r", self.b), "")
-        check = lambda parent: "CONFLICT: x" if team.status_at(self.a, parent, "Ravi")["claims"] else ""  # noqa: E731
+        check = lambda parent, payload: "CONFLICT: x" if team.status_at(self.a, parent, "Ravi")["claims"] else ""  # noqa: E731
         self.assertTrue(team.publish([team.status_path(self.a, "Meera")], "m", self.a, check=check).startswith("CONFLICT"))
 
     def test_bad_input_is_rejected_or_skipped(self):
@@ -1532,6 +1532,31 @@ class TeamTogether(unittest.TestCase):
                 cli.main(["-C", str(self.lead), "team", "feature", "add", "a", "notes", "field", "--me", "Perry"])
         self.assertEqual(pushed, [1])                                                  # Scaffold still updated
         self.assertIn("NOT shared", str(e.exception.code))                            # and the failure still exits
+
+    def test_round7_long_endpoint_ids_and_published_bytes_are_the_checked_bytes(self):
+        r = team.feature("need /api/" + "a" * 82, "Perry", self.lead)
+        eid = [e["id"] for e in team.load(self.lead)["endpoints"] if e["path"] == "/api/" + "a" * 82]
+        self.assertEqual(len(eid), 1)                                                  # kept after reload
+        self.assertLessEqual(len(eid[0]), 81)
+        self.assertTrue(any(eid[0] in c for c in r["change"]))
+        self.assertTrue(team.claim_and_share("Meera", "checkpoint resume", self.b)["shared"])
+        team.sync("Ravi", self.a)
+        team.claim("Ravi", "checkpoint resume", self.a, force=True)                    # local only, never shared
+        res = team.claim_and_share("Ravi", "record demo video", self.a)
+        self.assertFalse(res["shared"])
+        self.assertIn("unshared claim", res["problem"])                               # not slipped onto main
+        f = team.status_path(self.a, "Ravi")
+
+        def swap(parent, payload):                                                     # a concurrent edit mid-publish
+            f.write_text(json.dumps({"claims": [{"what": "sneaked in"}]}), encoding="utf-8")
+            return ""
+        team.release("Ravi", "checkpoint resume", self.a)
+        sent = f.read_bytes()
+        self.assertEqual(team.publish([f], "x", self.a, check=swap), "")
+        self.g("fetch", "-q", "origin", "main", cwd=self.a)
+        main = subprocess.run(["git", "show", "origin/main:.wren-team/status/" + f.name], cwd=self.a,
+                              capture_output=True).stdout
+        self.assertEqual(main, sent)                                                   # the checked bytes, not the swap
 
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)

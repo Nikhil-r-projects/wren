@@ -225,7 +225,7 @@ def changes(r: Path, plan_id: str = "") -> list[dict]:
         ch["ops"] = {
             "add_endpoints": _keep(f, "endpoint", _list(ops.get("add_endpoints")), lambda x: isinstance(x, dict)
                                    and _is_str(x.get("id"), x.get("method"), x.get("path"), x.get("owner"))
-                                   and bool(re.fullmatch(r"[a-z_][a-z0-9_]{0,80}", x["id"]))  # also a file name: no ../
+                                   and bool(re.fullmatch(EID, x["id"]))  # also a file name: no ../
                                    and isinstance(x.get("consumers"), list) and all(_is_str(c) for c in x["consumers"])
                                    and isinstance(x.get("request", {}), dict)),
             "add_fields": _keep(f, "field", _list(ops.get("add_fields")), lambda x: isinstance(x, dict)
@@ -392,6 +392,16 @@ def effective(base: dict, r: Path) -> dict:
 def snake(s: str) -> str:
     s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s)
     return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
+
+
+EID = r"[a-z_][a-z0-9_]{0,80}"   # endpoint ids are also file names (mocks/<id>.json): no ../, bounded length
+
+
+def endpoint_id(s: str, default: str = "new_endpoint") -> str:
+    """An endpoint id that change files will accept when they are read back (see EID)."""
+    e = snake(s) or default
+    e = e if re.match(r"[a-z_]", e) else "ep_" + e
+    return e[:81].rstrip("_") or default
 
 
 def camel(s: str) -> str:
@@ -1247,7 +1257,7 @@ def feature(desc: str, sender: str | None = None, path=None) -> dict:
             change.append(f"no endpoint `{old}` in the contract — nothing renamed")
     elif newpath:
         p = newpath.group(1).rstrip(".,")
-        eid = snake(p.replace("/api/", "").replace("{id}", "").replace("/", "_")) or "new_endpoint"
+        eid = endpoint_id(p.replace("/api/", "").replace("{id}", "").replace("/", "_"))
         meth = "POST" if re.search(r"\b(create|submit|send|upload|post|add)\b", desc, re.I) else "GET"
         if eid in have:
             change.append(f"`{eid}()` is already in the contract")
@@ -1265,7 +1275,7 @@ def feature(desc: str, sender: str | None = None, path=None) -> dict:
             change.append(f"new optional field `{E}.{fname}` (additive: old clients keep working)")
         else:
             sub = snake(noun) + "s"
-            for meth, eid in (("GET", f"list_{ent}_{sub}"), ("POST", f"create_{ent}_{noun}")):
+            for meth, eid in (("GET", endpoint_id(f"list_{ent}_{sub}")), ("POST", endpoint_id(f"create_{ent}_{noun}"))):
                 if eid not in have:
                     ops["add_endpoints"].append({"id": eid, "method": meth, "path": f"/api/{plural}/{{id}}/{sub}",
                                                  "owner": api_role, "consumers": consumers,
@@ -1667,9 +1677,7 @@ def claim_and_share(me: str, what: str, path=None, force: bool = False, push: bo
         return res
     name = res["me"]
 
-    def check(parent):
-        if force:
-            return ""
+    def check(parent, payload):
         plan = load(r)
         pid = plan.get("plan_id", "")
         for other in plan["status"]:  # teammates' claims exactly as on the commit this one lands on
@@ -1678,8 +1686,24 @@ def claim_and_share(me: str, what: str, path=None, force: bool = False, push: bo
                 if st is None:
                     return f"couldn't read {other}'s claims on main, so nothing was shared — try again"
                 plan["status"][other] = st
-        c = claim_conflicts(plan, name, res["task"], res["what"], res["owner"])
-        return ("CONFLICT: " + "; ".join(c)) if c else ""
+        try:  # the claims actually being published, not whatever the file says by now
+            sent = json.loads(next(iter(payload.values())).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError, StopIteration):
+            sent = {}
+        sent = [c for c in _list(sent.get("claims") if isinstance(sent, dict) else None) if isinstance(c, dict)]
+        on_main = (status_at(r, parent, name, pid) or {}).get("claims", [])
+        key = lambda c: (c.get("task", ""), c.get("owner", ""), c.get("what", ""))  # noqa: E731
+        ours = (res["task"], res["owner"], res["what"])
+        for c in sent:
+            if key(c) in {key(x) for x in on_main} or (force and key(c) == ours):
+                continue  # already shared (checked then), or this claim was forced on purpose
+            hit = claim_conflicts(plan, name, c.get("task", ""), c.get("what", ""), c.get("owner", ""))
+            if hit and key(c) == ours:
+                return "CONFLICT: " + "; ".join(hit)
+            if hit:
+                return (f"your status also holds an unshared claim ({c.get('task') or c.get('what', '')[:50]}) that a "
+                        "teammate has on main now. Nothing was shared: release it (`wren team release`) and retry")
+        return ""
 
     problem = publish([status_path(r, name)], f"{name} started {res['task'] or res['what'][:50]}", r, check=check)
     if problem.startswith("CONFLICT: "):  # a teammate got there first: take our claim back
@@ -1866,7 +1890,7 @@ def install_hook(path=None) -> Path | None:
     return h
 
 
-def _publish_guard(r: Path, parent: str, rels: list[str]) -> str:
+def _publish_guard(r: Path, parent: str, payload: dict[str, bytes]) -> str:
     """Refuse to publish onto a commit whose plan was replaced, or over a newer copy of your own status."""
     local_pid = (load(r, raw=True) or {}).get("plan_id", "")
     remote_plan = blob_at(r, parent, f"{TEAM_DIR}/plan.json")
@@ -1878,13 +1902,12 @@ def _publish_guard(r: Path, parent: str, rels: list[str]) -> str:
         if remote_pid and remote_pid != local_pid:
             return ("main has a newer team plan (someone ran `wren team init` again). Nothing was shared: pull main "
                     "(or merge it into your branch), then redo this against the new plan")
-    for rel in rels:
+    for rel, mine in payload.items():
         if not rel.startswith(f"{TEAM_DIR}/status/"):
             continue
         theirs = blob_at(r, parent, rel)
         if theirs is None:
             continue  # not on main yet
-        mine = (r / rel).read_bytes()
         if theirs == mine:
             continue
         try:
@@ -1902,8 +1925,9 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
     tiny commit, whatever branch you're on. They are files only you write, so this never conflicts, and teammates see
     your claim on their next sync instead of when your feature branch merges hours later.
 
-    `check(parent_sha)` runs against main's team files at the exact commit this one goes on top of (re-run if the push loses a
-    race); a non-empty answer stops the publish and is returned. Returns '' or a plain-language problem."""
+    The files are read once: `check(parent_sha, payload)` sees exactly the bytes ({path: bytes}) that get committed, against
+    main's team files at the exact commit this one goes on top of (re-run if the push loses a race), so a concurrent edit
+    can't slip unchecked content in. A non-empty answer stops the publish and is returned. Returns '' or a problem."""
     import shutil
     import tempfile
     r = root(path)
@@ -1913,6 +1937,10 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
     if missing or not paths:
         return f"nothing was shared: {', '.join(missing) or 'no files'} not found"
     rels = [Path(p).resolve().relative_to(r.resolve()).as_posix() for p in paths]
+    try:
+        payload = {rel: (r / rel).read_bytes() for rel in rels}
+    except OSError as e:
+        return f"nothing was shared: couldn't read {e.filename or 'a team file'}"
     tmpd = tempfile.mkdtemp(prefix="team-publish-", dir=private_dir(r))  # own index per run: works in worktrees and in parallel
     env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmpd, "index")}
 
@@ -1922,6 +1950,16 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
         except (OSError, subprocess.SubprocessError) as e:
             return subprocess.CompletedProcess(a, 124, "", str(e))
 
+    blobs = {}
+    for rel, data in payload.items():  # store exactly these bytes now; later edits to the file don't change what is sent
+        try:
+            h = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=r, input=data, capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            h = None
+        blobs[rel] = h.stdout.decode().strip() if h is not None and h.returncode == 0 else ""
+        if not blobs[rel]:
+            shutil.rmtree(tmpd, ignore_errors=True)
+            return f"couldn't add {rel} — nothing was shared"
     try:
         for _ in range(4):  # a teammate may publish at the same moment: refetch, re-check and retry
             if run("fetch", "-q", "origin", branch).returncode != 0:
@@ -1929,16 +1967,13 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
             parent = run("rev-parse", "--verify", f"origin/{branch}^{{commit}}").stdout.strip()
             if not parent:
                 return f"origin has no {branch} branch yet — push it once, then retry"
-            problem = _publish_guard(r, parent, rels) or (check(parent) if check else "")
+            problem = _publish_guard(r, parent, payload) or (check(parent, payload) if check else "")
             if problem:
                 return problem
             if run("read-tree", parent, use_index=True).returncode != 0:
                 return "couldn't read the remote tree"
-            for rel in rels:
-                h = run("hash-object", "-w", "--", rel)
-                blob = h.stdout.strip()
-                if h.returncode != 0 or not blob or \
-                        run("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", use_index=True).returncode != 0:
+            for rel, blob in blobs.items():
+                if run("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", use_index=True).returncode != 0:
                     return f"couldn't add {rel} — nothing was shared"
             tree = run("write-tree", use_index=True).stdout.strip()
             if not tree:
