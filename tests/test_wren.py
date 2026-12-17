@@ -1373,6 +1373,18 @@ class TeamTogether(unittest.TestCase):
                 mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("WREN_ME", None)
             self.assertEqual(mcp.Server.__new__(mcp.Server)._me(""), "0")
+        d = self.d / "zero"
+        d.mkdir()
+        team.init("x", "0:agents,Asha:pitch", stack="agents", path=d)
+        import contextlib
+        import io
+        from wren import cli
+        out = io.StringIO()
+        with mock.patch.object(cli.config, "load", return_value={"team": {"me": 0}}), contextlib.redirect_stdout(out), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WREN_ME", None)
+            cli.main(["-C", str(d), "team", "prompt"])                         # CLI: saved 0, no --me, no WREN_ME
+        self.assertIn("ag-1", out.getvalue())
         self.assertIn("not found", team.publish([self.a / ".wren-team/feed/nope.md"], "x", self.a))
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")
