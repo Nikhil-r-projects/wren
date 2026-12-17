@@ -833,8 +833,13 @@ def write_files(plan: dict, path=None) -> list[Path]:
     w(d / "openapi.yaml", openapi_yaml(plan))
     w(d / "contract.ts", contract_ts(plan))
     w(d / "contract.py", contract_py(plan))
+    mocks = (d / "mocks").resolve()
     for name, body in mock_for(plan).items():
-        w(d / "mocks" / name, json.dumps(body, indent=2))
+        target = (mocks / name).resolve()
+        if target.parent != mocks:  # an endpoint id from a hand-edited plan.json must not write outside mocks/
+            _skipped(d / "plan.json", f"endpoint id {name[:40]!r}")
+            continue
+        w(target, json.dumps(body, indent=2))
     conv = "\n".join(f"- **{k.replace('_', ' ')}:** {v}" for k, v in plan["conventions"].items())
     eps = "\n".join(f"| `{e['method']} {e['path']}` | `{e['id']}` | {e['owner']} | {', '.join(e['consumers'])} |" for e in plan["endpoints"])
     mods = "\n".join(f"| {m['name']} | {m['owner']} | {', '.join(m['paths'])} | {m['does']} |" for m in plan["modules"])
@@ -1359,26 +1364,42 @@ def pick_me(*choices) -> str:
     return ""
 
 
-def _park_untracked(r: Path) -> dict[str, bytes]:
+def _parking(r: Path) -> Path:
+    return private_dir(r) / "team-parked"   # git-ignored, on disk: survives a killed sync
+
+
+def _park_untracked(r: Path) -> list[str]:
     """Team files you published to main but haven't committed here would make `git pull` refuse to run
-    ("untracked working tree files would be overwritten"). Lift them out; put them back after the pull."""
+    ("untracked working tree files would be overwritten"). Move them aside on disk; put them back after the pull.
+    If an earlier sync was killed mid-pull, its parked files are put back first, so nothing is ever lost."""
+    _unpark(r, None)
     out = git("ls-files", "--others", "--exclude-standard", "--", *(f"{TEAM_DIR}/{s}" for s in COORD), cwd=r)
-    parked = {}
+    parked = []
     for rel in out.splitlines():
-        f = r / rel
+        f, dst = r / rel, _parking(r) / rel
         try:
-            parked[rel] = f.read_bytes()
-            f.unlink()
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(f, dst)
+            parked.append(rel)
         except OSError:
             continue
     return parked
 
 
-def _unpark(r: Path, parked: dict[str, bytes]) -> None:
-    for rel, data in parked.items():  # these are your own files, so yours are the newest
-        f = r / rel
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_bytes(data)
+def _unpark(r: Path, parked: list[str] | None) -> None:
+    """Move parked files back (all of them when parked is None). They are your own files, so yours are the newest."""
+    base = _parking(r)
+    if parked is None:
+        parked = [f.relative_to(base).as_posix() for f in base.rglob("*") if f.is_file()] if base.exists() else []
+    for rel in parked:
+        src, f = base / rel, r / rel
+        if not src.exists():
+            continue
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(src, f)
+        except OSError:
+            continue  # stays parked; the next sync tries again
 
 
 def _staged(r: Path) -> dict[str, tuple]:

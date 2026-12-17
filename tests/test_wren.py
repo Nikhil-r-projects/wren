@@ -1558,6 +1558,27 @@ class TeamTogether(unittest.TestCase):
                               capture_output=True).stdout
         self.assertEqual(main, sent)                                                   # the checked bytes, not the swap
 
+    def test_round8_base_plan_ids_stay_in_mocks_and_parked_files_survive_a_kill(self):
+        import io
+        from contextlib import redirect_stderr
+        raw = team.load(self.lead, raw=True)
+        raw["endpoints"].append({"id": "../../escaped", "method": "GET", "path": "/api/x", "owner": "agents",
+                                 "consumers": []})
+        team.save(raw, self.lead)
+        with redirect_stderr(io.StringIO()):
+            team.write_files(team.load(self.lead), self.lead)
+        self.assertFalse((self.lead / "escaped.json").exists())                        # nothing written outside mocks/
+        self.assertFalse((self.lead.parent / "escaped.json").exists())
+        mine = self.a / ".wren-team/feed/unshared-note.md"                            # local only, never published
+        mine.parent.mkdir(parents=True, exist_ok=True)
+        mine.write_text("only copy", encoding="utf-8")
+        parked = team._park_untracked(self.a)                                          # ...and the process dies here
+        self.assertIn(".wren-team/feed/unshared-note.md", parked)
+        self.assertFalse(mine.exists())
+        self.assertTrue((team._parking(self.a) / ".wren-team/feed/unshared-note.md").exists())  # kept on disk
+        team.sync("Ravi", self.a)                                                      # the next sync puts it back
+        self.assertEqual(mine.read_text(encoding="utf-8"), "only copy")
+
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")
