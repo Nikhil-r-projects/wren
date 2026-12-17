@@ -124,6 +124,21 @@ def save(plan: dict, path=None) -> Path:
     return pp
 
 
+def write_atomic(f: Path, text: str) -> Path:
+    """Readers on other processes never see a half-written team file."""
+    import tempfile
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=f".{f.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as h:
+            h.write(text)
+        os.replace(tmp, f)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return f
+
+
 COORD = ("changes", "status", "feed")   # the team files people publish; everything else in .wren-team/ is generated
 
 
@@ -209,8 +224,7 @@ def save_status(r: Path, name: str, st: dict) -> Path:
     st = {k: v for k, v in st.items() if k != "seen"}
     st["plan"] = (load(r, raw=True) or {}).get("plan_id", "")
     st["seen"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-    f.write_text(json.dumps(st, indent=2), encoding="utf-8")
-    return f
+    return write_atomic(f, json.dumps(st, indent=2))
 
 
 def effective(base: dict, r: Path) -> dict:
@@ -1000,9 +1014,9 @@ def _stamp() -> str:
 
 def member(plan: dict, name: str | None) -> dict | None:
     """Find a teammate by name or handle, case-insensitively ('perry', 'Perry', 'meera_k')."""
-    if not name:
+    if name is None or name == "":
         return None
-    n = name.strip().lower()
+    n = str(name).strip().lower()
     return next((m for m in plan.get("members", []) if n in (m["name"].lower(), m["handle"])), None)
 
 
@@ -1018,8 +1032,7 @@ def _feed_append(r: Path, entry: dict) -> Path:
     block = (f"<!-- to: {','.join(entry['to'])} -->\n## {entry['t']} · {entry['from']} → {to} · {entry['kind']}\n{entry['msg']}\n"
              + "".join(f"- [ ] **{who}:** {what}\n" for who, what in entry.get("actions", [])))
     f = d / f"{_stamp()}-{snake(entry['from']) or 'someone'}-{secrets.token_hex(2)}.md"
-    f.write_text(block, encoding="utf-8")
-    return f
+    return write_atomic(f, block)
 
 
 def feed_entries(r: Path) -> list[tuple[str, list[str], str]]:
@@ -1077,8 +1090,7 @@ def _write_change(r: Path, ch: dict) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     ch["plan"] = (load(r, raw=True) or {}).get("plan_id", "")
     f = d / f"{_stamp()}-{snake(ch.get('from', '')) or 'someone'}-{ch['id']}.json"
-    f.write_text(json.dumps(ch, indent=2), encoding="utf-8")
-    return f
+    return write_atomic(f, json.dumps(ch, indent=2))
 
 
 def feature(desc: str, sender: str | None = None, path=None) -> dict:
@@ -1234,16 +1246,24 @@ def _pull(r: Path) -> str:
             p = subprocess.run(["git", "pull", "--rebase", "--autostash"], cwd=r, capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError) as e:
             return f"git pull failed: {e}"
-        if p.returncode == 0:
-            return ""
         conflicted = git("diff", "--name-only", "--diff-filter=U", cwd=r).splitlines()
+        if p.returncode == 0:
+            if conflicted:  # the pull worked but re-applying your uncommitted edits (autostash) clashed
+                return ("pulled, but your uncommitted edits clash with the team's in: " + ", ".join(conflicted) +
+                        ". Fix those files, then `git add` them (your edits are also kept in `git stash list`).")
+            return ""
         if conflicted and all(GENERATED_FILES.match(f) for f in conflicted):  # only generated views: rebuilt after
             for f in conflicted:
                 git("checkout", "--theirs", "--", f, cwd=r)
                 git("add", "--", f, cwd=r)
-            c = subprocess.run(["git", "-c", "core.editor=true", "rebase", "--continue"], cwd=r, capture_output=True, text=True)
-            if c.returncode == 0:
-                return ""
+            try:
+                c = subprocess.run(["git", "-c", "core.editor=true", "rebase", "--continue"], cwd=r, capture_output=True,
+                                   text=True, timeout=60)
+                if c.returncode == 0:
+                    return ""
+            except (OSError, subprocess.SubprocessError):
+                return ("git rebase --continue didn't finish. Check `git status`: finish with `git rebase --continue` "
+                        "or undo with `git rebase --abort`, then run `wren team sync` again.")
         if conflicted:
             return ("git pull stopped on a conflict in: " + ", ".join(conflicted) +
                     ". Fix those files (or `git rebase --abort`), then run `wren team sync` again.")
@@ -1280,7 +1300,7 @@ def refresh_snapshot(r: Path, ref: str = "origin/main") -> bool:
     return True
 
 
-def sync(me: str, path=None, pull: bool = True, branch: str = "main") -> dict:
+def sync(me: str, path=None, pull: bool = True, branch: str = "main", mark_seen: bool = True) -> dict:
     r = root(path)
     ensure_merge_driver(r)
     problem = ""
@@ -1312,7 +1332,8 @@ def sync(me: str, path=None, pull: bool = True, branch: str = "main") -> dict:
             new_parts.append(text.strip())
         seen_files.add(fname)
     seen["files"] = sorted(seen_files)
-    sf.write_text(json.dumps(seen), encoding="utf-8")
+    if mark_seen:  # a refresh done only to check claims must not swallow messages you haven't read
+        write_atomic(sf, json.dumps(seen))
     mine = [t for t in (plan or {}).get("tasks", {}).get(me, []) if not t["done"]]
     return {"new": "\n\n".join(x for x in new_parts if x).strip(), "open_tasks": mine, "problem": problem}
 
@@ -1409,7 +1430,7 @@ def claim_and_share(me: str, what: str, path=None, force: bool = False, push: bo
     claim lands on, so two people who claim the same work in the same minute can't both win."""
     r = root(path)
     if push:
-        s = sync(me, r)
+        s = sync(me, r, mark_seen=False)
         if s["problem"]:
             return {"ok": False, "conflicts": [], "shared": False,
                     "problem": "couldn't get the team's latest claims, so nothing was claimed: " + s["problem"]}
@@ -1631,7 +1652,10 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
     env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmpd, "index")}
 
     def run(*a, use_index=False):
-        return subprocess.run(["git", *a], cwd=r, capture_output=True, text=True, timeout=60, env=env if use_index else None)
+        try:
+            return subprocess.run(["git", *a], cwd=r, capture_output=True, text=True, timeout=60, env=env if use_index else None)
+        except (OSError, subprocess.SubprocessError) as e:
+            return subprocess.CompletedProcess(a, 124, "", str(e))
 
     try:
         for _ in range(4):  # a teammate may publish at the same moment: refetch, re-check and retry
@@ -1648,15 +1672,23 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
             if run("read-tree", parent, use_index=True).returncode != 0:
                 return "couldn't read the remote tree"
             for rel in rels:
-                blob = run("hash-object", "-w", "--", rel).stdout.strip()
-                run("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", use_index=True)
+                h = run("hash-object", "-w", "--", rel)
+                blob = h.stdout.strip()
+                if h.returncode != 0 or not blob or \
+                        run("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", use_index=True).returncode != 0:
+                    return f"couldn't add {rel} — nothing was shared"
             tree = run("write-tree", use_index=True).stdout.strip()
+            if not tree:
+                return "couldn't build the commit — nothing was shared"
             if tree == run("rev-parse", f"{parent}^{{tree}}").stdout.strip():
                 return ""  # already there
             commit = run("commit-tree", tree, "-p", parent, "-m", f"wren team: {msg}").stdout.strip()
             if not commit:
                 return "couldn't create the commit (is git user.name/email set?)"
-            if run("push", "-q", "--no-verify", "origin", f"{commit}:refs/heads/{branch}").returncode == 0:
+            pushed = run("push", "-q", "--no-verify", "origin", f"{commit}:refs/heads/{branch}")
+            if pushed.returncode == 124:
+                return f"the push timed out — it may or may not have reached {branch}; run `wren team board` to check"
+            if pushed.returncode == 0:
                 run("fetch", "-q", "origin", branch)
                 refresh_snapshot(r, f"origin/{branch}")
                 return ""

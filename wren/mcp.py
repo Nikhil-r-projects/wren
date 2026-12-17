@@ -179,7 +179,7 @@ class Server:
             + "\nCommit and push .wren-team/ so teammates get it."
 
     def _me(self, me):
-        return me or os.environ.get("WREN_ME") or self.cfg.get("team", {}).get("me") or ""
+        return str(me or os.environ.get("WREN_ME") or (self.cfg.get("team") or {}).get("me") or "")
 
     def team_prompt(self, me="", task_id=""):
         from wren import team

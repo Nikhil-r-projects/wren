@@ -1309,3 +1309,9 @@ class TeamTogether(unittest.TestCase):
         self.assertFalse(any(t["done"] for t in team.load(d)["tasks"]["Asha"]))
         mocks = json.loads((d / ".wren-team/mocks/list_runs.json").read_text(encoding="utf-8"))
         self.assertIn("run_id", mocks["items"][0])
+
+    def test_claim_refresh_keeps_unread_messages(self):
+        team.assign("Ravi", "look at the flaky test list", sender="Perry", path=self.lead)
+        self.push(self.lead, "lead")
+        team.claim_and_share("Ravi", "re-1", self.b)
+        self.assertIn("flaky test list", team.sync("Ravi", self.b)["new"])          # still unread after the claim

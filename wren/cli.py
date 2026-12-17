@@ -374,7 +374,7 @@ def _cmd_team(a):
     def status_file(name):
         return team.status_path(team.root(a.project), name)
     cfg = config.load()
-    me = a.me or os.environ.get("WREN_ME") or cfg.get("team", {}).get("me") or ""
+    me = str(a.me or os.environ.get("WREN_ME") or (cfg.get("team") or {}).get("me") or "")
     need_me = 'who are you? add --me <your name>   (or once: wren team join --me <name>)'
     if a.action == "init":
         if not a.text:
@@ -437,7 +437,9 @@ def _cmd_team(a):
         if not me:
             raise SystemExit(need_me)
         name = team.join(me, a.agent or "", a.project)
-        config.save(config.set_value(cfg, "team.me", name))  # this machine is you from now on
+        team_cfg = cfg.get("team") if isinstance(cfg.get("team"), dict) else {}
+        cfg["team"] = {**team_cfg, "me": str(name)}  # stored as text: a name like "123" must not become a number
+        config.save(cfg)  # this machine is you from now on
         print(f"{OK} You are {name}{' using ' + a.agent if a.agent else ''}. Git is set up so team files merge cleanly.")
         share([status_file(name)], f"{name} joined")
         print(DIM(f"   Next: wren team board · wren team claim <task-id> --me {name} · wren team prompt --me {name}"))
