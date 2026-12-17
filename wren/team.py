@@ -1250,6 +1250,14 @@ GENERATED_FILES = re.compile(r"^(TEAM\.md|\.github/CODEOWNERS|\.wren-team/(contr
                              r"\.gitattributes|mocks/[^/]+|tasks/[^/]+))$")
 
 
+def pick_me(*choices) -> str:
+    """First identity that is set; a configured name such as 0 counts (only None and '' mean unset)."""
+    for c in choices:
+        if c is not None and str(c).strip() != "":
+            return str(c).strip()
+    return ""
+
+
 def _park_untracked(r: Path) -> dict[str, bytes]:
     """Team files you published to main but haven't committed here would make `git pull` refuse to run
     ("untracked working tree files would be overwritten"). Lift them out; put them back after the pull."""
@@ -1272,6 +1280,33 @@ def _unpark(r: Path, parked: dict[str, bytes]) -> None:
         f.write_bytes(data)
 
 
+def _staged(r: Path) -> dict[str, tuple]:
+    """path → (staged index entry or None if staged as deleted, the path's blob at HEAD)."""
+    out = {}
+    for rel in git("diff", "--cached", "--name-only", cwd=r).splitlines():
+        entry = git("ls-files", "-s", "--", rel, cwd=r).split(maxsplit=3)
+        out[rel] = ((entry[0], entry[1]) if len(entry) == 4 else None, git("rev-parse", "-q", "--verify", f"HEAD:{rel}", cwd=r))
+    return out
+
+
+def _restage(r: Path, staged: dict[str, tuple]) -> bool:
+    """Put staged work back in the index after a pull, for files the pull didn't change. False if any couldn't be."""
+    ok = True
+    for rel, (entry, head_blob) in staged.items():
+        if git("rev-parse", "-q", "--verify", f"HEAD:{rel}", cwd=r) != head_blob:
+            ok = False  # the team changed this file too: restaging the old copy would undo their edit
+            continue
+        if entry is None:
+            git("rm", "-q", "--cached", "--ignore-unmatch", "--", rel, cwd=r)
+        else:
+            try:
+                ok &= subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"{entry[0]},{entry[1]},{rel}"], cwd=r,
+                                     capture_output=True, timeout=20).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+    return ok
+
+
 def _pull(r: Path) -> str:
     """Pull with rebase. Returns '' or a plain-language problem; never leaves the repo silently mid-rebase."""
     if not git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}", cwd=r):
@@ -1279,11 +1314,14 @@ def _pull(r: Path) -> str:
     parked = _park_untracked(r)
     try:
         try:
+            staged = _staged(r)
             p = subprocess.run(["git", "pull", "--rebase", "--autostash"], cwd=r, capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError) as e:
             return f"git pull failed: {e}"
         conflicted = git("diff", "--name-only", "--diff-filter=U", cwd=r).splitlines()
         if p.returncode == 0:
+            if staged and not conflicted and not _restage(r, staged):  # autostash unstages modified files
+                return "pulled; some staged edits are kept but now unstaged — `git add` them again before committing."
             if conflicted:  # the pull worked but re-applying your uncommitted edits (autostash) clashed
                 return ("pulled, but your uncommitted edits clash with the team's in: " + ", ".join(conflicted) +
                         ". Fix those files, then `git add` them (your edits are also kept in `git stash list`).")
@@ -1692,9 +1730,10 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
     r = root(path)
     if not (r / ".git").exists() or not git("remote", cwd=r):
         return "no git remote — commit and push .wren-team/ yourself"
-    rels = [Path(p).resolve().relative_to(r.resolve()).as_posix() for p in paths if Path(p).exists()]
-    if not rels:
-        return "nothing to share (file not found)"
+    missing = [Path(p).name for p in paths if not Path(p).exists()]
+    if missing or not paths:
+        return f"nothing was shared: {', '.join(missing) or 'no files'} not found"
+    rels = [Path(p).resolve().relative_to(r.resolve()).as_posix() for p in paths]
     tmpd = tempfile.mkdtemp(prefix="team-publish-", dir=private_dir(r))  # own index per run: works in worktrees and in parallel
     env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmpd, "index")}
 

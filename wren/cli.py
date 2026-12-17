@@ -378,7 +378,7 @@ def _cmd_team(a):
     def status_file(name):
         return team.status_path(team.root(a.project), name)
     cfg = config.load()
-    me = str(a.me or os.environ.get("WREN_ME") or (cfg.get("team") or {}).get("me") or "")
+    me = team.pick_me(a.me, os.environ.get("WREN_ME"), (cfg.get("team") or {}).get("me"))
     need_me = 'who are you? add --me <your name>   (or once: wren team join --me <name>)'
     if a.action == "init":
         if not a.text:

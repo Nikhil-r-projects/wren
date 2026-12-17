@@ -1361,6 +1361,28 @@ class TeamTogether(unittest.TestCase):
         self.assertEqual(len(team.status_of(self.a, "Ravi", pid)["claims"]), 1)
         self.assertEqual(len(team.status_of(self.a, "Ravi", pid, main_only=True)["claims"]), 1)
 
+    def test_identity_zero_missing_files_and_staged_work(self):
+        self.assertEqual(team.pick_me(None, "", 0), "0")
+        self.assertEqual(team.pick_me("", None, None), "")
+        from unittest import mock
+        from wren import mcp
+        with mock.patch.object(mcp.config, "load", return_value={"team": {"me": 0}}), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WREN_ME", None)
+            self.assertEqual(mcp.Server.__new__(mcp.Server)._me(""), "0")
+        self.assertIn("not found", team.publish([self.a / ".wren-team/feed/nope.md"], "x", self.a))
+        team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
+        self.push(self.lead, "lead")
+        (self.b / "src.txt").write_text("v1\n", encoding="utf-8")
+        self.g("add", "src.txt", cwd=self.b)
+        self.g("commit", "-qm", "src", cwd=self.b)
+        (self.b / "src.txt").write_text("v2\n", encoding="utf-8")              # staged edit to a tracked file
+        (self.b / "notes.txt").write_text("mine", encoding="utf-8")            # staged new file
+        self.g("add", "src.txt", "notes.txt", cwd=self.b)
+        self.assertEqual(team.sync("Ravi", self.b)["problem"], "")
+        self.assertEqual(sorted(self.g("diff", "--cached", "--name-only", cwd=self.b).stdout.split()),
+                         ["notes.txt", "src.txt"])                                                 # still staged
+
     def test_claim_refresh_keeps_unread_messages(self):
         team.assign("Ravi", "look at the flaky test list", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")
