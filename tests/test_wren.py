@@ -1681,6 +1681,20 @@ class TeamTogether(unittest.TestCase):
         problem = team.publish([st], "Ravi finished re-3", self.a)                     # the `done` route: no check=
         self.assertIn("unshared claim", problem)
 
+    def test_round12_records_from_a_replaced_plan_are_not_published(self):
+        pid = team.load(self.a)["plan_id"]
+        st = team.status_path(self.a, "Ravi")
+        st.parent.mkdir(parents=True, exist_ok=True)
+        st.write_text(json.dumps({"plan": "old-plan", "rev": 1, "claims": [], "done": []}), encoding="utf-8")
+        problem = team.publish([st], "stale status", self.a)                          # checkout and main agree on pid
+        self.assertIn("earlier team plan", problem)
+        ch = self.a / team.TEAM_DIR / "changes" / "stale.json"
+        ch.parent.mkdir(parents=True, exist_ok=True)
+        ch.write_text(json.dumps({"id": "stale", "plan": "old-plan", "ops": {}}), encoding="utf-8")
+        self.assertIn("earlier team plan", team.publish([ch], "stale change", self.a))
+        ch.write_text(json.dumps({"id": "stale", "plan": pid, "ops": {}}), encoding="utf-8")
+        self.assertEqual(team.publish([ch], "current change", self.a), "")             # current-plan record goes out
+
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")

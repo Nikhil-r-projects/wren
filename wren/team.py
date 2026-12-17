@@ -2008,6 +2008,23 @@ def _publish_guard(r: Path, parent: str, payload: dict[str, bytes]) -> str:
         if remote_pid and remote_pid != local_pid:
             return ("main has a newer team plan (someone ran `wren team init` again). Nothing was shared: pull main "
                     "(or merge it into your branch), then redo this against the new plan")
+    pid = local_pid
+    if remote_plan is not None:
+        try:
+            pid = json.loads(remote_plan.decode("utf-8")).get("plan_id", "") or local_pid
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            pass
+    if pid:  # every plan-scoped record must belong to the plan teammates read, or they silently ignore it
+        for rel, data in payload.items():
+            if not (rel.startswith(f"{TEAM_DIR}/status/") or rel.startswith(f"{TEAM_DIR}/changes/")):
+                continue
+            try:
+                rec_pid = json.loads(data.decode("utf-8")).get("plan", "")
+            except (ValueError, UnicodeDecodeError, AttributeError):
+                rec_pid = None
+            if rec_pid != pid:
+                return (f"{rel.rsplit('/', 1)[-1]} belongs to an earlier team plan, so teammates on the current plan "
+                        "would ignore it. Nothing was shared: run `wren team sync`, then redo this step")
     for rel, mine in payload.items():
         if not rel.startswith(f"{TEAM_DIR}/status/"):
             continue
