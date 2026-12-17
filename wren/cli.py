@@ -352,6 +352,10 @@ def cmd_debt(a):
         raise SystemExit(f"wren: DebtSight gate failed (--fail-on {a.fail_on})")
 
 
+def _share_state(problem: str) -> str:
+    return "UNKNOWN whether it was shared" if "timed out" in problem else "NOT shared"
+
+
 def cmd_team(a):
     try:
         _cmd_team(a)
@@ -368,7 +372,7 @@ def _cmd_team(a):
             return
         problem = team.publish(paths, msg, a.project)
         if problem:  # saved here, but teammates can't see it: say so and fail, so scripts notice
-            raise SystemExit(f"   ⚠ Saved on this machine but NOT shared: {problem}")
+            raise SystemExit(f"   ⚠ Saved on this machine; {_share_state(problem)}: {problem}")
         print(DIM("   Shared with the team (pushed to main)."))
 
     def status_file(name):
@@ -453,7 +457,7 @@ def _cmd_team(a):
             raise SystemExit(r["problem"] or "Not claimed — talk to them first, or add --force if it really is different work.")
         print(f"{OK} Claimed {r['task'] or r['what'][:60]}.")
         if r["problem"]:
-            raise SystemExit(f"   ⚠ Saved on this machine but NOT shared: {r['problem']}")
+            raise SystemExit(f"   ⚠ Saved on this machine; {_share_state(r['problem'])}: {r['problem']}")
         print(DIM("   Shared with the team (pushed to main)." if r["shared"] else
                   "   Not pushed (--no-push): commit and push .wren-team/ yourself."))
     elif a.action == "release":

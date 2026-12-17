@@ -1310,6 +1310,57 @@ class TeamTogether(unittest.TestCase):
         mocks = json.loads((d / ".wren-team/mocks/list_runs.json").read_text(encoding="utf-8"))
         self.assertIn("run_id", mocks["items"][0])
 
+    def test_nested_bad_input_and_far_deadlines(self):
+        with self.assertRaises(ValueError):
+            team.assign("Meera", "x", due="by 999999999999999999999h", path=self.lead)
+        self.assertEqual(team.due_clock(team.load(self.lead), "by 999999999999999999999h"), "")
+        for sub in ("status", "changes"):
+            (self.lead / ".wren-team" / sub).mkdir(parents=True, exist_ok=True)
+        pid = team.load(self.lead)["plan_id"]
+        (self.lead / ".wren-team/status/ravi.json").write_text(json.dumps({"plan": pid, "claims": [{}]}), encoding="utf-8")
+        (self.lead / ".wren-team/changes/y.json").write_text(
+            json.dumps({"id": "bad", "plan": pid, "ops": {"rename": [[None, "/api/new"]]}}), encoding="utf-8")
+        self.assertIn("Ravi", team.board(self.lead))
+        self.assertIn("/api/jobs", [e["path"] for e in team.load(self.lead)["endpoints"]])
+
+    def test_rename_onto_a_taken_path_is_reported(self):
+        self.assertIn("already exists", team.feature("rename /api/jobs to /api/runs", sender="Asha", path=self.lead)["change"][0])
+        pid = team.load(self.lead)["plan_id"]
+        (self.lead / ".wren-team/changes").mkdir(parents=True, exist_ok=True)
+        (self.lead / ".wren-team/changes/z.json").write_text(
+            json.dumps({"id": "z", "plan": pid, "ops": {"rename": [["/api/jobs", "/api/runs"]]}}), encoding="utf-8")
+        plan = team.load(self.lead)
+        self.assertEqual(sorted(e["path"] for e in plan["endpoints"]).count("/api/runs"), 1)   # never merged into one
+        self.assertEqual(plan["unapplied_renames"], ["/api/jobs → /api/runs"])
+
+    def test_reinit_ignores_records_from_before_plan_ids(self):
+        (self.lead / ".wren-team/status").mkdir(parents=True, exist_ok=True)
+        (self.lead / ".wren-team/status/ravi.json").write_text(json.dumps({"done": ["must-1", "re-1"]}), encoding="utf-8")
+        self.assertFalse(any(t["done"] for t in team.load(self.lead)["tasks"]["Ravi"]))
+
+    def test_plan_conflict_is_reported_not_crashed(self):
+        for c, idea in ((self.lead, "lead idea"), (self.a, "asha idea")):
+            pp = c / ".wren-team/plan.json"
+            d = json.loads(pp.read_text(encoding="utf-8"))
+            d["idea"] = idea
+            pp.write_text(json.dumps(d, indent=2), encoding="utf-8")
+            self.g("commit", "-qam", idea, cwd=c)
+        self.assertEqual(self.g("push", "-q", "origin", "HEAD:main", cwd=self.lead).returncode, 0)
+        r = team.sync("Asha", self.a)
+        self.assertIn("plan.json", r["problem"])
+        self.g("rebase", "--abort", cwd=self.a)
+
+    def test_published_claim_wins_a_timestamp_tie(self):
+        pid = team.load(self.a)["plan_id"]
+        seen = "2026-12-17T10:00:00.000"
+        for base, claims in ((team.snapshot_dir(self.a), [{"task": "re-1", "owner": "Ravi", "what": "x", "t": ""}]),
+                             (self.a, [])):
+            f = base / ".wren-team/status/ravi.json"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps({"plan": pid, "seen": seen, "claims": claims}), encoding="utf-8")
+        self.assertEqual(len(team.status_of(self.a, "Ravi", pid)["claims"]), 1)
+        self.assertEqual(len(team.status_of(self.a, "Ravi", pid, main_only=True)["claims"]), 1)
+
     def test_claim_refresh_keeps_unread_messages(self):
         team.assign("Ravi", "look at the flaky test list", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")

@@ -25,6 +25,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import time
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -119,7 +120,7 @@ def load(path=None, raw: bool = False) -> dict | None:
 def save(plan: dict, path=None) -> Path:
     pp = plan_path(path)
     pp.parent.mkdir(parents=True, exist_ok=True)
-    keep = {k: v for k, v in plan.items() if k not in ("status", "tasks")}
+    keep = {k: v for k, v in plan.items() if k not in ("status", "tasks", "unapplied_renames")}
     pp.write_text(json.dumps(keep, indent=2), encoding="utf-8")
     return pp
 
@@ -179,17 +180,33 @@ def _list(x) -> list:
     return x if isinstance(x, list) else []
 
 
+_warned: set = set()
+
+
+def _skipped(f: Path) -> None:
+    """Say once which hand-broken team file is being ignored, so nobody wonders where their change went."""
+    if str(f) not in _warned:
+        _warned.add(str(f))
+        print(f"wren: skipping unreadable team file {f.name} ({f.parent.name}/) — fix or delete it", file=sys.stderr)
+
+
 def changes(r: Path, plan_id: str = "") -> list[dict]:
     out = []
     for f in _coord_files(r, "changes", "*.json").values():
         ch = _read_obj(f)
         if not ch or not isinstance(ch.get("id"), str) or not isinstance(ch.get("ops", {}), dict):
-            continue  # unreadable or hand-broken file: skip it rather than stop the whole team
-        if plan_id and ch.get("plan") and ch["plan"] != plan_id:
-            continue  # belongs to an earlier plan that `wren team init` replaced
+            _skipped(f)  # unreadable or hand-broken file: skip it rather than stop the whole team
+            continue
+        if plan_id and ch.get("plan") != plan_id:
+            continue  # belongs to an earlier plan that `wren team init` replaced (or predates plan ids)
         ops = ch.get("ops", {})
-        ch["ops"] = {k: [x for x in _list(ops.get(k)) if isinstance(x, (dict, list))] for k in ("add_endpoints", "add_fields", "rename")}
-        ch["actions"] = [a for a in _list(ch.get("actions")) if isinstance(a, list) and len(a) == 2]
+        ch["ops"] = {"add_endpoints": [x for x in _list(ops.get("add_endpoints")) if isinstance(x, dict)
+                                       and isinstance(x.get("method"), str) and isinstance(x.get("path"), str)],
+                     "add_fields": [x for x in _list(ops.get("add_fields")) if isinstance(x, dict) and isinstance(x.get("name"), str)],
+                     "rename": [x for x in _list(ops.get("rename")) if isinstance(x, list) and len(x) == 2
+                                and all(isinstance(y, str) and y for y in x)]}
+        ch["actions"] = [a for a in _list(ch.get("actions")) if isinstance(a, list) and len(a) == 2
+                         and all(isinstance(y, str) for y in a)]
         out.append(ch)
     return out
 
@@ -200,20 +217,25 @@ def status_path(r: Path, name: str) -> Path:
     return r / TEAM_DIR / "status" / f"{m['handle'] if m else snake(name)}.json"
 
 
-def status_of(r: Path, name: str, plan_id: str = "") -> dict:
-    """Your status file, or the newer of the checkout's copy and main's copy for a teammate."""
+def status_of(r: Path, name: str, plan_id: str = "", main_only: bool = False) -> dict:
+    """The newer of the checkout's copy and main's copy (main wins a tie). main_only: main's copy alone."""
     fname = f"{snake(name)}.json"
     best = None
-    for f in (snapshot_dir(r) / TEAM_DIR / "status" / fname, r / TEAM_DIR / "status" / fname):
+    places = [snapshot_dir(r) / TEAM_DIR / "status" / fname] + ([] if main_only else [r / TEAM_DIR / "status" / fname])
+    for f in places:
         d = _read_obj(f) if f.exists() else None
-        if d and (best is None or str(d.get("seen", "")) >= str(best.get("seen", ""))):
+        if d is None and f.exists():
+            _skipped(f)
+        if d and (best is None or str(d.get("seen", "")) > str(best.get("seen", ""))):
             best = d
     d = best or {}
     st = {"done": [x for x in _list(d.get("done")) if isinstance(x, str)],
-          "claims": [c for c in _list(d.get("claims")) if isinstance(c, dict) and isinstance(c.get("what", ""), str)],
+          "claims": [c for c in _list(d.get("claims")) if isinstance(c, dict) and isinstance(c.get("what"), str)
+                     and isinstance(c.get("task", ""), str) and isinstance(c.get("owner", ""), str)
+                     and isinstance(c.get("t", ""), str)],
           "agent": d.get("agent", "") if isinstance(d.get("agent", ""), str) else "", "seen": str(d.get("seen", "")),
           "plan": d.get("plan", "")}
-    if plan_id and st["plan"] and st["plan"] != plan_id:  # records from a plan that was replaced
+    if plan_id and st["plan"] != plan_id:  # records from a plan that was replaced, or from before plan ids
         st.update(done=[], claims=[])
     return st
 
@@ -223,7 +245,8 @@ def save_status(r: Path, name: str, st: dict) -> Path:
     f.parent.mkdir(parents=True, exist_ok=True)
     st = {k: v for k, v in st.items() if k != "seen"}
     st["plan"] = (load(r, raw=True) or {}).get("plan_id", "")
-    st["seen"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    t = time.time()
+    st["seen"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"
     return write_atomic(f, json.dumps(st, indent=2))
 
 
@@ -240,6 +263,8 @@ def effective(base: dict, r: Path) -> dict:
         while pending and progress:  # a rename of a path an earlier rename creates waits for that rename
             progress = False
             for rn in list(pending):
+                if any(norm_path(e["path"]) == norm_path(rn[1]) for e in plan["endpoints"]):
+                    continue  # target taken (maybe by a rename still waiting): never merge two endpoints into one path
                 hit = [e for e in plan["endpoints"] if norm_path(e["path"]) == norm_path(rn[0])]
                 for e in hit:
                     e["path"] = rn[1]
@@ -251,6 +276,7 @@ def effective(base: dict, r: Path) -> dict:
                               and {"method", "path"} <= set(e)]
         names = {f["name"] for f in plan["entity"]["fields"]}
         plan["entity"]["fields"] += [f for f in ops.get("add_fields", []) if isinstance(f, dict) and f.get("name") not in names]
+    plan["unapplied_renames"] = [f"{a} → {b}" for a, b in pending]
     plan["version"] = base.get("version", 1) + len(chs)
     tasks = make_tasks(plan, STACKS.get(plan["stack"], STACKS["react-fastapi"]))
     done_ids: dict[str, set] = {}
@@ -373,21 +399,27 @@ def plan_must(items: list[str], members: list[dict]) -> list[dict]:
 
 
 DUE_RE = re.compile(r"by (\d+(?:\.\d+)?)h")
+MAX_DUE_HOURS = 24 * 30
 
 
 def due_hours(due: str) -> float | None:
-    m = DUE_RE.search(due or "")
-    return float(m.group(1)) if m else None
+    m = DUE_RE.search(due if isinstance(due, str) else "")
+    if not m:
+        return None
+    h = float(m.group(1))
+    return h if h <= MAX_DUE_HOURS else None
 
 
 def due_clock(plan: dict, due: str) -> str:
     """'by 8.6h' → 'Thu 17 Dec 21:10' using the plan's start time; '' if unknown."""
-    m = DUE_RE.search(due or "")
+    h = due_hours(due)
+    if h is None:
+        return ""
     try:
         start = time.mktime(time.strptime(plan.get("created", ""), "%Y-%m-%dT%H:%M:%S"))
-    except (ValueError, OverflowError):
+        return time.strftime("%a %d %b %H:%M", time.localtime(start + h * 3600))
+    except (ValueError, OverflowError, OSError, TypeError):
         return ""
-    return time.strftime("%a %d %b %H:%M", time.localtime(start + float(m.group(1)) * 3600)) if m else ""
 
 
 def make_plan(idea: str, members: list[dict], stack: str = "react-fastapi", hours: int = 24,
@@ -710,7 +742,9 @@ def write_files(plan: dict, path=None) -> list[Path]:
     mods = "\n".join(f"| {m['name']} | {m['owner']} | {', '.join(m['paths'])} | {m['does']} |" for m in plan["modules"])
     w(r / "TEAM.md", f"# Team plan — {plan['idea']}\n\n_Generated by `wren team init` · stack `{plan['stack']}` · "
       f"{plan['hours']}h. Source of truth: `.wren-team/plan.json`._\n\n## Who owns what\n| Module | Owner | Paths | Does |\n|---|---|---|---|\n{mods}\n\n"
-      f"## API contract\n| Endpoint | Function name | Owner | Consumers |\n|---|---|---|---|\n{eps}\n\nTypes: `.wren-team/contract.ts`, "
+      f"## API contract\n| Endpoint | Function name | Owner | Consumers |\n|---|---|---|---|\n{eps}\n\n"
+      + "".join(f"> ⚠ Rename not applied (its target path is taken): `{x}`\n" for x in plan.get("unapplied_renames", []))
+      + ("\n" if plan.get("unapplied_renames") else "") + f"Types: `.wren-team/contract.ts`, "
       f"`.wren-team/contract.py` · OpenAPI: `.wren-team/openapi.yaml` · mocks: `.wren-team/mocks/`\n\n## Conventions (non-negotiable)\n{conv}\n\n"
       f"## Integration rhythm\n- Merge to main every {plan['git']['merge_every_hours']}h · branch age ≤ {plan['git']['max_branch_age_hours']}h · "
       f"freeze at {plan['git']['freeze_at']}h\n- Checkpoints: core flow end-to-end by {round(plan['hours'] * 0.4, 1)}h; "
@@ -1113,7 +1147,9 @@ def feature(desc: str, sender: str | None = None, path=None) -> dict:
     have = {e["id"] for e in plan["endpoints"]}
     if rename:
         old, new = rename.groups()
-        if any(norm_path(e["path"]) == norm_path(old) for e in plan["endpoints"]):
+        if any(norm_path(e["path"]) == norm_path(new) for e in plan["endpoints"]):
+            change.append(f"`{new}` already exists in the contract — nothing renamed (pick a free path)")
+        elif any(norm_path(e["path"]) == norm_path(old) for e in plan["endpoints"]):
             ops["rename"].append([old, new])
             change.append(f"renamed `{old}` → `{new}` (breaking: keep the old path as an alias for 2h)")
         else:
@@ -1184,8 +1220,8 @@ def assign(who: str, what: str, sender: str | None = None, due: str = "", path=N
     if not m:
         raise ValueError(f"no teammate called {who!r}. Team: {', '.join(x['name'] for x in plan['members'])}")
     due = (due or "next merge").strip()
-    if due != "next merge" and not re.fullmatch(r"by \d+(?:\.\d+)?h", due):
-        raise ValueError(f"due must look like 'by 30h' or 'next merge', not {due!r}")
+    if due != "next merge" and (not re.fullmatch(r"by \d+(?:\.\d+)?h", due) or due_hours(due) is None):
+        raise ValueError(f"due must look like 'by 30h' (at most {MAX_DUE_HOURS}h) or 'next merge', not {due!r}")
     sender = sender or os.environ.get("WREN_ME") or "lead"
     cid = secrets.token_hex(2)
     ch = {"id": cid, "kind": "assign", "t": time.strftime("%Y-%m-%d %H:%M"), "from": sender, "desc": what,
@@ -1261,6 +1297,10 @@ def _pull(r: Path) -> str:
                                    text=True, timeout=60)
                 if c.returncode == 0:
                     return ""
+                conflicted = git("diff", "--name-only", "--diff-filter=U", cwd=r).splitlines()  # a later commit's
+                if not conflicted:
+                    return ("git rebase --continue stopped: " + (c.stderr.strip().splitlines() or ["unknown error"])[-1] +
+                            ". Check `git status`: finish with `git rebase --continue` or undo with `git rebase --abort`.")
             except (OSError, subprocess.SubprocessError):
                 return ("git rebase --continue didn't finish. Check `git status`: finish with `git rebase --continue` "
                         "or undo with `git rebase --abort`, then run `wren team sync` again.")
@@ -1308,6 +1348,8 @@ def sync(me: str, path=None, pull: bool = True, branch: str = "main", mark_seen:
         problem = _pull(r)
         if git("fetch", "-q", "origin", branch, cwd=r) is not None:
             refresh_snapshot(r, f"origin/{branch}")  # claims and messages on main, even from a task branch
+        if problem and git("diff", "--name-only", "--diff-filter=U", cwd=r):
+            return {"new": "", "open_tasks": [], "problem": problem}  # plan.json may hold conflict markers
     plan = load(r)
     mm = member(plan or {}, me)
     me = mm["name"] if mm else me
@@ -1444,7 +1486,12 @@ def claim_and_share(me: str, what: str, path=None, force: bool = False, push: bo
     def check():
         if force:
             return ""
-        c = claim_conflicts(load(r), name, res["task"], res["what"], res["owner"])
+        plan = load(r)
+        pid = plan.get("plan_id", "")
+        for other in plan["status"]:  # teammates' claims exactly as on the commit this one lands on
+            if other != name:
+                plan["status"][other] = status_of(r, other, pid, main_only=True)
+        c = claim_conflicts(plan, name, res["task"], res["what"], res["owner"])
         return ("CONFLICT: " + "; ".join(c)) if c else ""
 
     problem = publish([status_path(r, name)], f"{name} started {res['task'] or res['what'][:50]}", r, check=check)
@@ -1648,7 +1695,7 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
     rels = [Path(p).resolve().relative_to(r.resolve()).as_posix() for p in paths if Path(p).exists()]
     if not rels:
         return "nothing to share (file not found)"
-    tmpd = tempfile.mkdtemp(prefix="wren-publish-")  # own index per run: works in worktrees and in parallel
+    tmpd = tempfile.mkdtemp(prefix="team-publish-", dir=private_dir(r))  # own index per run: works in worktrees and in parallel
     env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmpd, "index")}
 
     def run(*a, use_index=False):

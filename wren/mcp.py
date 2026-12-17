@@ -197,6 +197,9 @@ class Server:
                 return f"NOT claimed: {r['problem']}"
             return "NOT claimed — someone is already on this:\n" + "\n".join(f"- {c}" for c in r["conflicts"]) + \
                 "\nPick another task (team_board) or ask the teammate."
+        if "timed out" in r["problem"]:
+            return (f"Claimed {r['task'] or r['what'][:80]}, but the push timed out, so it is UNKNOWN whether teammates "
+                    "can see it. Check team_board, and push .wren-team/status/ if the claim isn't there.")
         if r["problem"]:
             return (f"Claimed {r['task'] or r['what'][:80]} on this machine only — teammates CAN'T see it yet ({r['problem']}). "
                     "Commit and push .wren-team/status/ now.")
@@ -208,6 +211,9 @@ class Server:
         if not team.done(self._me(me), task_id, r):
             return f"No task {task_id} for this teammate."
         problem = team.publish([team.status_path(r, self._me(me))], f"{self._me(me)} finished {task_id}", r)
+        if "timed out" in problem:
+            return ("Marked done, but the push timed out, so it is UNKNOWN whether teammates can see it. "
+                    "Check team_board, and push .wren-team/status/ if it isn't there.")
         return ("Marked done and shared with the team." if not problem else
                 f"Marked done on this machine only — teammates can't see it yet ({problem}). Commit and push .wren-team/status/.")
 
