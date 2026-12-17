@@ -1716,6 +1716,16 @@ class TeamTogether(unittest.TestCase):
                 team.done("Ravi", "re-3", self.a)                                      # update refuses to build past it
             self.assertEqual((parked.read_bytes(), st.read_bytes()), before)
 
+    def test_round12_failed_snapshot_refresh_after_publish_is_reported(self):
+        import io
+        from contextlib import redirect_stderr
+        from unittest import mock
+        st = team.update_status(self.a, "Ravi", lambda s: s.update(done=["re-1"])) and team.status_path(self.a, "Ravi")
+        err = io.StringIO()
+        with mock.patch.object(team, "refresh_snapshot", return_value=False), redirect_stderr(err):
+            self.assertEqual(team.publish([st], "Ravi done", self.a), "")             # the publish still succeeded
+        self.assertIn("couldn't refresh your local copy", err.getvalue())
+
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")

@@ -2121,10 +2121,13 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
                         f"`git fetch origin {branch}` then `git show origin/{branch}:{rels[0]}`")
             if pushed.returncode == 0:
                 try:  # the team already has it; a stale local copy of main only costs a re-sync
-                    run("fetch", "-q", "origin", branch)
-                    refresh_snapshot(r, f"origin/{branch}")
-                except OSError:
-                    pass
+                    refreshed = run("fetch", "-q", "origin", branch).returncode == 0 and \
+                        refresh_snapshot(r, f"origin/{branch}")
+                except (OSError, subprocess.SubprocessError):
+                    refreshed = False
+                if not refreshed:  # shared fine; only this machine's view of main is behind
+                    print("wren: shared, but couldn't refresh your local copy of main's team files — run "
+                          "`wren team sync` to see the latest board", file=sys.stderr)
                 return ""
         return f"couldn't push to {branch} (protected branch?) — commit and push .wren-team/ yourself"
     finally:
