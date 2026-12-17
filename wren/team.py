@@ -221,6 +221,7 @@ def changes(r: Path, plan_id: str = "") -> list[dict]:
         ch["ops"] = {
             "add_endpoints": _keep(f, "endpoint", _list(ops.get("add_endpoints")), lambda x: isinstance(x, dict)
                                    and _is_str(x.get("id"), x.get("method"), x.get("path"), x.get("owner"))
+                                   and bool(re.fullmatch(r"[a-z_][a-z0-9_]{0,80}", x["id"]))  # also a file name: no ../
                                    and isinstance(x.get("consumers"), list) and all(_is_str(c) for c in x["consumers"])
                                    and isinstance(x.get("request", {}), dict)),
             "add_fields": _keep(f, "field", _list(ops.get("add_fields")), lambda x: isinstance(x, dict)
@@ -256,6 +257,8 @@ def status_of(r: Path, name: str, plan_id: str = "", main_only: bool = False) ->
         d = _read_obj(f) if f.exists() else None
         if d is None and f.exists():
             _skipped(f)
+        if d and plan_id and d.get("plan", "") != plan_id:
+            continue  # a copy from a replaced plan never outranks a copy of the current one
         if d and (best is None or _order(d) > _order(best)):  # a tie goes to main (listed first)
             best, best_f = d, f
     d = best or {}
@@ -272,6 +275,45 @@ def status_of(r: Path, name: str, plan_id: str = "", main_only: bool = False) ->
     return st
 
 
+class _Locked:
+    """One read-modify-write of a member's status at a time on this machine (lock file in .wren/)."""
+
+    def __init__(self, r: Path, name: str):
+        self.f = private_dir(r) / f"team-lock-{snake(name)}"
+
+    def __enter__(self):
+        deadline = time.time() + 15
+        while True:
+            try:
+                os.close(os.open(self.f, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.f.stat().st_mtime > 60:  # left behind by a crashed run
+                        self.f.unlink()
+                        continue
+                except OSError:
+                    continue
+                if time.time() > deadline:
+                    raise ValueError(f"another wren command is updating {self.f.name[10:]}'s status — try again")
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        try:
+            self.f.unlink()
+        except OSError:
+            pass
+
+
+def update_status(r: Path, name: str, change) -> dict:
+    """Read your status, apply change(st) and save — under a lock, so two commands can't lose each other's edit."""
+    with _Locked(r, name):
+        st = status_of(r, name, (load(r, raw=True) or {}).get("plan_id", ""))
+        out = change(st)
+        save_status(r, name, st)
+        return out if out is not None else st
+
+
 def save_status(r: Path, name: str, st: dict) -> Path:
     f = r / TEAM_DIR / "status" / f"{snake(name)}.json"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -284,6 +326,23 @@ def save_status(r: Path, name: str, st: dict) -> Path:
     return write_atomic(f, json.dumps(st, indent=2))
 
 
+def _replay_renames(plan: dict, pending: list) -> None:
+    """Apply every waiting rename that can apply now; a rename of a path an earlier rename creates waits for it."""
+    progress = True
+    while pending and progress:  # a rename of a path an earlier rename creates waits for that rename
+        progress = False
+        for rn in list(pending):
+            if any(norm_path(e["path"]) == norm_path(rn[1]) for e in plan["endpoints"]):
+                continue  # target taken (maybe by a rename still waiting): never merge two endpoints into one path
+            hit = [e for e in plan["endpoints"] if norm_path(e["path"]) == norm_path(rn[0])
+                   and (len(rn) < 3 or e["id"] in rn[2].split(","))]
+            for e in hit:
+                e["path"] = rn[1]
+            if hit:
+                pending.remove(rn)
+                progress = True
+
+
 def effective(base: dict, r: Path) -> dict:
     plan = copy.deepcopy(base)
     legacy = plan.pop("tasks", {}) or {}
@@ -293,24 +352,12 @@ def effective(base: dict, r: Path) -> dict:
     for ch in chs:
         ops = ch.get("ops", {})
         pending += list(ops.get("rename", []))
-        progress = True
-        while pending and progress:  # a rename of a path an earlier rename creates waits for that rename
-            progress = False
-            for rn in list(pending):
-                if any(norm_path(e["path"]) == norm_path(rn[1]) for e in plan["endpoints"]):
-                    continue  # target taken (maybe by a rename still waiting): never merge two endpoints into one path
-                hit = [e for e in plan["endpoints"] if norm_path(e["path"]) == norm_path(rn[0])
-                       and (len(rn) < 3 or e["id"] in rn[2].split(","))]
-                for e in hit:
-                    e["path"] = rn[1]
-                if hit:
-                    pending.remove(rn)
-                    progress = True
         have = {e["id"] for e in plan["endpoints"]}
         plan["endpoints"] += [e for e in ops.get("add_endpoints", []) if isinstance(e, dict) and e.get("id") not in have
                               and {"method", "path"} <= set(e)]
         names = {f["name"] for f in plan["entity"]["fields"]}
         plan["entity"]["fields"] += [f for f in ops.get("add_fields", []) if isinstance(f, dict) and f.get("name") not in names]
+        _replay_renames(plan, pending)  # after this change's additions: a rename may target a just-added endpoint
     plan["unapplied_renames"] = [f"{rn[0]} → {rn[1]}" for rn in pending]
     plan["version"] = base.get("version", 1) + len(chs)
     tasks = make_tasks(plan, STACKS.get(plan["stack"], STACKS["react-fastapi"]))
@@ -374,8 +421,9 @@ def parse_members(spec: str, stack: str = "react-fastapi") -> list[dict]:
         h = snake(name)
         if not h:
             raise ValueError(f"teammate name {name!r} has no letters or digits")
-        if any(x["handle"] == h for x in out):  # 'Anne-Marie' and 'Anne Marie' would share one status file
-            raise ValueError(f"two teammates map to the same id {h!r} — give them distinct names")
+        mine = {h, name.strip().lower()}
+        if any(mine & {x["handle"], x["name"].lower()} for x in out):  # 'Anne-Marie'/'Anne Marie', 'MeeraK'/'meerak'
+            raise ValueError(f"two teammates can't be told apart ({name.strip()!r}) — give them distinct names")
         out.append({"name": name.strip(), "role": role, "handle": h})
     return out or [{"name": "You", "role": "backend", "handle": "you"}]
 
@@ -1115,6 +1163,8 @@ def feed_entries(r: Path) -> list[tuple[str, list[str], str]]:
         except (OSError, UnicodeDecodeError):
             continue
         m = re.match(r"<!-- to: (.*?) -->\n", text)
+        if not (text[m.end():] if m else text).strip():
+            continue  # an empty message file: nothing to show
         out.append((name, [x for x in (m.group(1).split(",") if m else []) if x], text[m.end():] if m else text))
     return out
 
@@ -1318,10 +1368,15 @@ def _unpark(r: Path, parked: dict[str, bytes]) -> None:
 
 def _staged(r: Path) -> dict[str, tuple]:
     """path → (staged index entry or None if staged as deleted, the path's blob at HEAD)."""
+    def raw(*a) -> str:
+        return subprocess.run(["git", *a], cwd=r, capture_output=True, text=True, encoding="utf-8",
+                              errors="surrogateescape", timeout=20).stdout
+
     out = {}
-    for rel in git("diff", "--cached", "--name-only", cwd=r).splitlines():
-        entry = git("ls-files", "-s", "--", rel, cwd=r).split(maxsplit=3)
-        out[rel] = ((entry[0], entry[1]) if len(entry) == 4 else None, git("rev-parse", "-q", "--verify", f"HEAD:{rel}", cwd=r))
+    for rel in [x for x in raw("diff", "--cached", "--name-only", "-z").split("\0") if x]:
+        entry = raw("ls-files", "-s", "-z", "--", f":(literal){rel}").rstrip("\0").split(maxsplit=3)
+        out[rel] = ((entry[0], entry[1]) if len(entry) == 4 else None,
+                    raw("rev-parse", "-q", "--verify", f"HEAD:{rel}").strip())
     return out
 
 
@@ -1329,11 +1384,13 @@ def _restage(r: Path, staged: dict[str, tuple]) -> bool:
     """Put staged work back in the index after a pull, for files the pull didn't change. False if any couldn't be."""
     ok = True
     for rel, (entry, head_blob) in staged.items():
-        if git("rev-parse", "-q", "--verify", f"HEAD:{rel}", cwd=r) != head_blob:
+        now = subprocess.run(["git", "rev-parse", "-q", "--verify", f"HEAD:{rel}"], cwd=r, capture_output=True, text=True,
+                             encoding="utf-8", errors="surrogateescape", timeout=20).stdout.strip()
+        if now != head_blob:
             ok = False  # the team changed this file too: restaging the old copy would undo their edit
             continue
         if entry is None:
-            git("rm", "-q", "--cached", "--ignore-unmatch", "--", rel, cwd=r)
+            git("rm", "-q", "--cached", "--ignore-unmatch", "--", f":(literal){rel}", cwd=r)
         else:
             try:
                 ok &= subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"{entry[0]},{entry[1]},{rel}"], cwd=r,
@@ -1369,6 +1426,10 @@ def _pull(r: Path) -> str:
             try:
                 c = subprocess.run(["git", "-c", "core.editor=true", "rebase", "--continue"], cwd=r, capture_output=True,
                                    text=True, timeout=60)
+                left = git("diff", "--name-only", "--diff-filter=U", cwd=r).splitlines()
+                if c.returncode == 0 and left:  # rebase done, but re-applying your uncommitted edits clashed
+                    return ("pulled, but your uncommitted edits clash with the team's in: " + ", ".join(left) +
+                            ". Fix those files, then `git add` them (your edits are also kept in `git stash list`).")
                 if c.returncode == 0:
                     if staged and not _restage(r, staged):
                         return "pulled; some staged edits are kept but now unstaged — `git add` them again before committing."
@@ -1393,7 +1454,14 @@ def refresh_snapshot(r: Path, ref: str = "origin/main") -> bool:
     sha = git("rev-parse", "--verify", "-q", ref + "^{commit}", cwd=r)
     if not sha:
         return False
-    names = git("ls-tree", "-r", "--name-only", sha, "--", *(f"{TEAM_DIR}/{s}" for s in COORD), cwd=r).splitlines()
+    try:
+        ls = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", sha, "--", *(f"{TEAM_DIR}/{s}" for s in COORD)],
+                            cwd=r, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if ls.returncode != 0:
+        return False  # keep the last complete copy
+    names = [x for x in ls.stdout.split("\0") if x]
     snap = snapshot_dir(r)
     tmp = snap.with_name("team-main.new")
     if tmp.exists():
@@ -1402,18 +1470,48 @@ def refresh_snapshot(r: Path, ref: str = "origin/main") -> bool:
     for rel in names:
         if ".." in Path(rel).parts:
             continue
-        try:
-            data = subprocess.run(["git", "show", f"{sha}:{rel}"], cwd=r, capture_output=True, timeout=20).stdout
-        except (OSError, subprocess.SubprocessError):
-            continue
+        data = blob_at(r, sha, rel)
+        if data is None:
+            import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
+            return False  # an unreadable file: keep the last complete copy rather than one with holes
         f = tmp / rel
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(data)
     import shutil
+    tmp.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(snap, ignore_errors=True)
-    if tmp.exists():
-        tmp.rename(snap)
+    tmp.rename(snap)
     return True
+
+
+def blob_at(r: Path, sha: str, rel: str) -> bytes | None:
+    """A file's bytes at a commit; None if it can't be read (b'' never stands in for a failure)."""
+    try:
+        p = subprocess.run(["git", "show", f"{sha}:{rel}"], cwd=r, capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+def status_at(r: Path, sha: str, name: str, plan_id: str = "") -> dict | None:
+    """A teammate's status exactly as in commit sha (no checkout, no cache). {} if they have none; None if unreadable."""
+    rel = f"{TEAM_DIR}/status/{snake(name)}.json"
+    if not git("ls-tree", "--name-only", sha, "--", rel, cwd=r):
+        return {"claims": [], "done": []}
+    data = blob_at(r, sha, rel)
+    if data is None:
+        return None
+    try:
+        d = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return {"claims": [], "done": []}
+    if not isinstance(d, dict) or (plan_id and d.get("plan", "") != plan_id):
+        return {"claims": [], "done": []}
+    return {"claims": [c for c in _list(d.get("claims")) if isinstance(c, dict) and isinstance(c.get("what"), str)
+                       and isinstance(c.get("task", ""), str) and isinstance(c.get("owner", ""), str)
+                       and isinstance(c.get("t", ""), str)],
+            "done": [x for x in _list(d.get("done")) if isinstance(x, str)], "rev": _order(d)[0]}
 
 
 def sync(me: str, path=None, pull: bool = True, branch: str = "main", mark_seen: bool = True) -> dict:
@@ -1422,8 +1520,16 @@ def sync(me: str, path=None, pull: bool = True, branch: str = "main", mark_seen:
     problem = ""
     if pull and (r / ".git").exists() and git("remote", cwd=r):
         problem = _pull(r)
-        if git("fetch", "-q", "origin", branch, cwd=r) is not None:
-            refresh_snapshot(r, f"origin/{branch}")  # claims and messages on main, even from a task branch
+        try:
+            f = subprocess.run(["git", "fetch", "-q", "origin", branch], cwd=r, capture_output=True, text=True, timeout=60)
+            fetched = f.returncode == 0 or "couldn't find remote ref" in f.stderr  # no main yet: nothing to miss
+        except (OSError, subprocess.SubprocessError):
+            fetched = False
+        if fetched and git("rev-parse", "-q", "--verify", f"origin/{branch}", cwd=r):
+            fetched = refresh_snapshot(r, f"origin/{branch}")
+        if not fetched:  # claims and messages on main, even from a branch
+            problem = problem or (f"couldn't fetch origin/{branch}, so teammates' latest claims and messages may be "
+                                  "missing — check your connection and run `wren team sync` again")
         if problem and git("diff", "--name-only", "--diff-filter=U", cwd=r):
             return {"new": "", "open_tasks": [], "problem": problem}  # plan.json may hold conflict markers
     plan = load(r)
@@ -1465,10 +1571,7 @@ def join(me: str, agent: str = "", path=None) -> str:
     m = member(plan, me)
     if not m:
         raise ValueError(f"{me!r} is not in the team plan. Team: {', '.join(x['name'] for x in plan['members'])}")
-    st = status_of(r, m["name"], plan.get("plan_id", ""))
-    if agent:
-        st["agent"] = agent
-    save_status(r, m["name"], st)
+    update_status(r, m["name"], lambda st: st.update(agent=agent) if agent else None)
     ensure_merge_driver(r)
     install_hook(r)
     write_files(load(r), r)
@@ -1536,10 +1639,10 @@ def claim(me: str, what: str, path=None, force: bool = False) -> dict:
     conflicts += claim_conflicts(plan, me, tid, text, owner)
     if conflicts and not force:
         return {"ok": False, "conflicts": conflicts}
-    st = status_of(r, me, plan.get("plan_id", ""))
-    st["claims"] = [c for c in st["claims"] if not (tid and c.get("task") == tid and c.get("owner", owner) == owner)]
-    st["claims"].append({"task": tid, "owner": owner, "what": text, "t": time.strftime("%Y-%m-%dT%H:%M:%S")})
-    save_status(r, me, st)
+    def add(st):
+        st["claims"] = [c for c in st["claims"] if not (tid and c.get("task") == tid and c.get("owner", owner) == owner)]
+        st["claims"].append({"task": tid, "owner": owner, "what": text, "t": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    update_status(r, me, add)
     return {"ok": True, "conflicts": conflicts, "task": tid, "owner": owner, "what": text, "me": me}
 
 
@@ -1559,22 +1662,24 @@ def claim_and_share(me: str, what: str, path=None, force: bool = False, push: bo
         return res
     name = res["me"]
 
-    def check():
+    def check(parent):
         if force:
             return ""
         plan = load(r)
         pid = plan.get("plan_id", "")
         for other in plan["status"]:  # teammates' claims exactly as on the commit this one lands on
             if other != name:
-                plan["status"][other] = status_of(r, other, pid, main_only=True)
+                st = status_at(r, parent, other, pid)
+                if st is None:
+                    return f"couldn't read {other}'s claims on main, so nothing was shared — try again"
+                plan["status"][other] = st
         c = claim_conflicts(plan, name, res["task"], res["what"], res["owner"])
         return ("CONFLICT: " + "; ".join(c)) if c else ""
 
     problem = publish([status_path(r, name)], f"{name} started {res['task'] or res['what'][:50]}", r, check=check)
     if problem.startswith("CONFLICT: "):  # a teammate got there first: take our claim back
-        st = status_of(r, name)
-        st["claims"] = [c for c in st["claims"] if not (c.get("task") == res["task"] and c.get("what") == res["what"])]
-        save_status(r, name, st)
+        update_status(r, name, lambda st: st.update(claims=[c for c in st["claims"] if not (
+            c.get("task") == res["task"] and c.get("what") == res["what"])]))
         res.update(ok=False, conflicts=problem[len("CONFLICT: "):].split("; "))
         problem = ""
     res["problem"], res["shared"] = problem, res["ok"] and not problem
@@ -1586,12 +1691,12 @@ def release(me: str, what: str = "", path=None) -> int:
     plan = load(r) or {}
     m = member(plan, me)
     me = m["name"] if m else me
-    st = status_of(r, me, (load(r, raw=True) or {}).get("plan_id", ""))
-    keep = [c for c in st["claims"] if what and c.get("task") != what and what.lower() not in c.get("what", "").lower()]
-    n = len(st["claims"]) - len(keep)
-    st["claims"] = keep
-    save_status(r, me, st)
-    return n
+    def drop(st):
+        keep = [c for c in st["claims"] if what and c.get("task") != what and what.lower() not in c.get("what", "").lower()]
+        n = len(st["claims"]) - len(keep)
+        st["claims"] = keep
+        return n
+    return update_status(r, me, drop)
 
 
 def board(path=None, stale_hours: float = 6) -> str:
@@ -1727,11 +1832,11 @@ def done(me: str, task_id: str, path=None) -> bool:
     me = m["name"]
     if not any(t["id"] == task_id for t in plan["tasks"].get(me, [])):
         return False
-    st = status_of(r, me, (load(r, raw=True) or {}).get("plan_id", ""))
-    if task_id not in st["done"]:
-        st["done"].append(task_id)
-    st["claims"] = [c for c in st["claims"] if c.get("task") != task_id]
-    save_status(r, me, st)
+    def finish(st):
+        if task_id not in st["done"]:
+            st["done"].append(task_id)
+        st["claims"] = [c for c in st["claims"] if c.get("task") != task_id]
+    update_status(r, me, finish)
     plan = load(r)
     p = r / TEAM_DIR / "tasks" / f"{m['handle']}.md"
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -1756,12 +1861,43 @@ def install_hook(path=None) -> Path | None:
     return h
 
 
+def _publish_guard(r: Path, parent: str, rels: list[str]) -> str:
+    """Refuse to publish onto a commit whose plan was replaced, or over a newer copy of your own status."""
+    local_pid = (load(r, raw=True) or {}).get("plan_id", "")
+    remote_plan = blob_at(r, parent, f"{TEAM_DIR}/plan.json")
+    if remote_plan is not None and local_pid:
+        try:
+            remote_pid = json.loads(remote_plan.decode("utf-8")).get("plan_id", "")
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            remote_pid = ""
+        if remote_pid and remote_pid != local_pid:
+            return ("main has a newer team plan (someone ran `wren team init` again). Nothing was shared: pull main "
+                    "(or merge it into your branch), then redo this against the new plan")
+    for rel in rels:
+        if not rel.startswith(f"{TEAM_DIR}/status/"):
+            continue
+        theirs = blob_at(r, parent, rel)
+        if theirs is None:
+            continue  # not on main yet
+        mine = (r / rel).read_bytes()
+        if theirs == mine:
+            continue
+        try:
+            t_rev, m_rev = _order(json.loads(theirs.decode("utf-8")))[0], _order(json.loads(mine.decode("utf-8")))[0]
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            continue
+        if t_rev >= m_rev:
+            return (f"your status on main ({rel.rsplit('/', 1)[-1]}) is newer than this machine's copy — you changed it "
+                    "from another machine. Nothing was shared: run `wren team sync`, then redo this step")
+    return ""
+
+
 def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=None) -> str:
     """Put coordination files (your status, a feed message, a change request) straight onto origin/<branch> as one
     tiny commit, whatever branch you're on. They are files only you write, so this never conflicts, and teammates see
     your claim on their next sync instead of when your feature branch merges hours later.
 
-    `check()` runs against main's team files at the exact commit this one goes on top of (re-run if the push loses a
+    `check(parent_sha)` runs against main's team files at the exact commit this one goes on top of (re-run if the push loses a
     race); a non-empty answer stops the publish and is returned. Returns '' or a plain-language problem."""
     import shutil
     import tempfile
@@ -1788,11 +1924,9 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
             parent = run("rev-parse", "--verify", f"origin/{branch}^{{commit}}").stdout.strip()
             if not parent:
                 return f"origin has no {branch} branch yet — push it once, then retry"
-            if check:
-                refresh_snapshot(r, parent)
-                problem = check()
-                if problem:
-                    return problem
+            problem = _publish_guard(r, parent, rels) or (check(parent) if check else "")
+            if problem:
+                return problem
             if run("read-tree", parent, use_index=True).returncode != 0:
                 return "couldn't read the remote tree"
             for rel in rels:
@@ -1811,10 +1945,14 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
                 return "couldn't create the commit (is git user.name/email set?)"
             pushed = run("push", "-q", "--no-verify", "origin", f"{commit}:refs/heads/{branch}")
             if pushed.returncode == 124:
-                return f"the push timed out — it may or may not have reached {branch}; run `wren team board` to check"
+                return (f"the push timed out — it may or may not have reached {branch}. To check, run "
+                        f"`git fetch origin {branch}` then `git show origin/{branch}:{rels[0]}`")
             if pushed.returncode == 0:
-                run("fetch", "-q", "origin", branch)
-                refresh_snapshot(r, f"origin/{branch}")
+                try:  # the team already has it; a stale local copy of main only costs a re-sync
+                    run("fetch", "-q", "origin", branch)
+                    refresh_snapshot(r, f"origin/{branch}")
+                except OSError:
+                    pass
                 return ""
         return f"couldn't push to {branch} (protected branch?) — commit and push .wren-team/ yourself"
     finally:

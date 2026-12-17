@@ -1284,7 +1284,7 @@ class TeamTogether(unittest.TestCase):
         theirs = team.claim("Meera", "checkpoint and resume logic for jobs", self.a)
         self.assertTrue(mine["ok"] and theirs["ok"])
         self.assertEqual(team.publish([team.status_path(self.b, "Ravi")], "r", self.b), "")
-        check = lambda: "CONFLICT: x" if team.claim_conflicts(team.load(self.a), "Meera", "", theirs["what"]) else ""  # noqa: E731
+        check = lambda parent: "CONFLICT: x" if team.status_at(self.a, parent, "Ravi")["claims"] else ""  # noqa: E731
         self.assertTrue(team.publish([team.status_path(self.a, "Meera")], "m", self.a, check=check).startswith("CONFLICT"))
 
     def test_bad_input_is_rejected_or_skipped(self):
@@ -1444,6 +1444,60 @@ class TeamTogether(unittest.TestCase):
         self.assertFalse((self.b / ".git/rebase-merge").exists())
         self.assertEqual(sorted(self.g("diff", "--cached", "--name-only", cwd=self.b).stdout.split()),
                          ["notes.txt", "src.txt"])
+
+    def test_round5_input_and_replay_edges(self):
+        with self.assertRaises(ValueError):
+            team.parse_members("MeeraK:agents, meerak:pitch")
+        pid = team.load(self.lead)["plan_id"]
+        d = self.lead / ".wren-team/changes"
+        d.mkdir(parents=True, exist_ok=True)
+        ep = {"method": "GET", "path": "/api/alerts", "owner": "agents", "consumers": []}
+        (d / "0.json").write_text(json.dumps({"id": "r", "plan": pid, "ops": {"rename": [["/api/alerts", "/api/incidents",
+                                                                                          "list_alerts"]]}}), encoding="utf-8")
+        (d / "1.json").write_text(json.dumps({"id": "a", "plan": pid, "ops": {"add_endpoints": [
+            {**ep, "id": "list_alerts"}, {**ep, "id": "../../evil", "path": "/api/evil"}]}}), encoding="utf-8")
+        plan = team.load(self.lead)
+        paths = {e["id"]: e["path"] for e in plan["endpoints"]}
+        self.assertEqual(paths["list_alerts"], "/api/incidents")                     # rename waited for the add
+        self.assertNotIn("../../evil", paths)                                          # not a file name escape
+        (self.lead / ".wren-team/feed").mkdir(parents=True, exist_ok=True)
+        (self.lead / ".wren-team/feed/empty.md").write_text("", encoding="utf-8")
+        self.assertIn("Ravi", team.board(self.lead))
+        st = self.lead / ".wren-team/status/ravi.json"                                 # old plan, higher rev
+        st.parent.mkdir(parents=True, exist_ok=True)
+        st.write_text(json.dumps({"plan": "old", "rev": 10, "done": ["re-1"]}), encoding="utf-8")
+        snap = team.snapshot_dir(self.lead) / ".wren-team/status/ravi.json"
+        snap.parent.mkdir(parents=True, exist_ok=True)
+        snap.write_text(json.dumps({"plan": pid, "rev": 2, "done": ["re-2"]}), encoding="utf-8")
+        self.assertEqual(team.status_of(self.lead, "Ravi", pid)["done"], ["re-2"])
+
+    def test_round5_publish_guards(self):
+        self.assertTrue(team.claim_and_share("Ravi", "re-1", self.b)["shared"])        # rev 1 on main, from clone b
+        team.sync("Ravi", self.a)
+        self.assertTrue(team.claim_and_share("Ravi", "re-2", self.a)["shared"])        # rev 2 on main, from clone a
+        team.done("Ravi", "re-1", self.b)                                              # b still on rev 1 → saves rev 2
+        problem = team.publish([team.status_path(self.b, "Ravi")], "x", self.b)
+        self.assertIn("newer than this machine", problem)                              # doesn't wipe a's claim
+        c = self.clone("c")
+        team.init("other idea", "Perry:agents,Asha:integrations", stack="agents", path=self.lead)
+        self.push(self.lead, "replan")
+        team.claim("Perry", "ag-1", c)
+        self.assertIn("newer team plan", team.publish([team.status_path(c, "Perry")], "x", c))
+        self.g("remote", "set-url", "origin", str(self.d / "nowhere.git"), cwd=c)
+        self.g("checkout", "-q", "-b", "topic", cwd=c)                                # no upstream: only the fetch can fail
+        self.assertIn("couldn't fetch", team.sync("Perry", c)["problem"])             # offline is reported
+
+    def test_staged_non_ascii_path_survives(self):
+        team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
+        self.push(self.lead, "lead")
+        f = self.b / "café.txt"
+        f.write_text("v1\n", encoding="utf-8")
+        self.g("add", "café.txt", cwd=self.b)
+        self.g("commit", "-qm", "c", cwd=self.b)
+        f.write_text("v2\n", encoding="utf-8")
+        self.g("add", "café.txt", cwd=self.b)
+        self.assertEqual(team.sync("Ravi", self.b)["problem"], "")
+        self.assertIn("caf", self.g("-c", "core.quotepath=false", "diff", "--cached", "--name-only", cwd=self.b).stdout)
 
     def test_claim_refresh_keeps_unread_messages(self):
         team.assign("Ravi", "look at the flaky test list", sender="Perry", path=self.lead)
