@@ -19,9 +19,11 @@ Everything is plain files in `.wren-team/` committed to the repo.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
+import secrets
 import subprocess
 import time
 from difflib import SequenceMatcher
@@ -36,7 +38,13 @@ ROLES = {
     "mobile": {"paths": ["mobile/"], "does": "mobile app screens using the same API client contract"},
     "devops": {"paths": ["deploy/", ".github/", "docker-compose.yml"], "does": "deploy, CI, env, demo infra"},
     "pitch": {"paths": ["docs/", "pitch/", "README.md"], "does": "research, slides, demo script, video, README"},
+    # agent projects (an AI agent team doing a chore unattended, e.g. overnight)
+    "agents": {"paths": ["agents/"], "does": "the agent team: roles, prompts, tool calls, hand-offs between agents"},
+    "integrations": {"paths": ["integrations/"], "does": "one client per outside tool the agents call (code host, coding agent, "
+                     "quality scanner), each with a fake mode"},
+    "reliability": {"paths": ["runner/"], "does": "the unattended loop: job queue, checkpoints, resume after a crash, run log"},
 }
+DEFAULT_ROLES = {"agents": ["agents", "integrations", "reliability", "pitch", "devops"]}
 
 STACKS = {
     "react-fastapi": {
@@ -57,6 +65,13 @@ STACKS = {
         "frontend": {"dir": "app", "lang": "ts", "api": "lib/api.ts", "types": "lib/types.ts", "run": "npm install && npm run dev", "port": 3000},
         "backend": {"dir": "app/api", "lang": "ts", "api": "app/api", "types": "lib/types.ts", "run": "npm run dev", "port": 3000},
         "ml": {"dir": "ml", "lang": "py", "api": "ml/predict.py", "run": "cd ml && python predict.py --selftest"},
+    },
+    "agents": {
+        "agents": {"dir": "agents", "lang": "py", "api": "agents/graph.py", "run": "python -m agents.graph --dry-run"},
+        "integrations": {"dir": "integrations", "lang": "py", "api": "integrations/__init__.py",
+                         "run": "python -m integrations --fake --selftest"},
+        "reliability": {"dir": "runner", "lang": "py", "api": "runner/main.py", "types": "runner/job.py",
+                        "run": "python -m runner.main --resume", "port": 8000},
     },
 }
 
@@ -90,16 +105,91 @@ def plan_path(path=None) -> Path:
     return root(path) / TEAM_DIR / "plan.json"
 
 
-def load(path=None) -> dict | None:
+def load(path=None, raw: bool = False) -> dict | None:
+    """The team plan as everyone sees it: plan.json (written once by init) + every change file + every
+    teammate's status file. Nothing shared is rewritten after init, so four people pushing at once don't
+    conflict: each change, feed entry and status lives in its own file."""
     pp = plan_path(path)
-    return json.loads(pp.read_text(encoding="utf-8")) if pp.exists() else None
+    if not pp.exists():
+        return None
+    base = json.loads(pp.read_text(encoding="utf-8"))
+    return base if raw else effective(base, pp.parent.parent)
 
 
 def save(plan: dict, path=None) -> Path:
     pp = plan_path(path)
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    keep = {k: v for k, v in plan.items() if k not in ("status", "tasks")}
+    pp.write_text(json.dumps(keep, indent=2), encoding="utf-8")
     return pp
+
+
+def changes(r: Path) -> list[dict]:
+    d = r / TEAM_DIR / "changes"
+    out = []
+    for f in sorted(d.glob("*.json")) if d.exists() else []:
+        try:
+            out.append(json.loads(f.read_text(encoding="utf-8")))
+        except (json.JSONDecodeError, OSError):
+            continue
+    return out
+
+
+def status_of(r: Path, name: str) -> dict:
+    f = r / TEAM_DIR / "status" / f"{snake(name)}.json"
+    try:
+        d = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except (json.JSONDecodeError, OSError):
+        d = {}
+    return {"done": d.get("done", []), "claims": d.get("claims", []), "agent": d.get("agent", ""), "seen": d.get("seen", "")}
+
+
+def save_status(r: Path, name: str, st: dict) -> Path:
+    f = r / TEAM_DIR / "status" / f"{snake(name)}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    st = {k: v for k, v in st.items() if k != "seen"}
+    st["seen"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    f.write_text(json.dumps(st, indent=2), encoding="utf-8")
+    return f
+
+
+def effective(base: dict, r: Path) -> dict:
+    plan = copy.deepcopy(base)
+    legacy = plan.pop("tasks", {}) or {}
+    chs = changes(r)
+    for ch in chs:
+        ops = ch.get("ops", {})
+        for old, new in ops.get("rename", []):
+            for e in plan["endpoints"]:
+                if norm_path(e["path"]) == norm_path(old):
+                    e["path"] = new
+        have = {e["id"] for e in plan["endpoints"]}
+        plan["endpoints"] += [e for e in ops.get("add_endpoints", []) if e["id"] not in have]
+        names = {f["name"] for f in plan["entity"]["fields"]}
+        plan["entity"]["fields"] += [f for f in ops.get("add_fields", []) if f["name"] not in names]
+    plan["version"] = base.get("version", 1) + len(chs)
+    tasks = make_tasks(plan, STACKS.get(plan["stack"], STACKS["react-fastapi"]))
+    done_ids: dict[str, set] = {}
+    for name, ts in legacy.items():  # plans written by older Wren kept tasks (and done flags) inside plan.json
+        have = {t["id"] for t in tasks.get(name, [])}
+        tasks.setdefault(name, []).extend(dict(t) for t in ts if t["id"] not in have)
+        done_ids.setdefault(name, set()).update(t["id"] for t in ts if t.get("done"))
+    for ch in chs:
+        prefix = "asg" if ch.get("kind") == "assign" else "feat"
+        for i, (who, what) in enumerate(ch.get("actions", []), 1):
+            if who in tasks:
+                tid = ch.get("task_id") if prefix == "asg" and ch.get("task_id") else f"{prefix}-{ch['id']}-{i}"
+                tasks[who].append({"id": tid, "due": ch.get("due") or "next merge", "do": what, "done": False,
+                                   "from": ch.get("from", "")})
+    plan["status"] = {}
+    for m in plan["members"]:
+        st = status_of(r, m["name"])
+        plan["status"][m["name"]] = st
+        done = done_ids.get(m["name"], set()) | set(st["done"])
+        for t in tasks.get(m["name"], []):
+            t["done"] = t["id"] in done
+    plan["tasks"] = tasks
+    return plan
 
 
 def snake(s: str) -> str:
@@ -123,16 +213,19 @@ def git(*args, cwd=None) -> str:
         return ""
 
 
-def parse_members(spec: str) -> list[dict]:
+def parse_members(spec: str, stack: str = "react-fastapi") -> list[dict]:
     """'Asha:frontend, Ravi:backend, Meera:ml, Kiran:pitch' (role optional; defaults by order)."""
-    default_roles = ["frontend", "backend", "ml", "pitch", "devops"]
+    default_roles = DEFAULT_ROLES.get(stack, ["frontend", "backend", "ml", "pitch", "devops"])
     out = []
     for i, part in enumerate(x.strip() for x in (spec or "").split(",") if x.strip()):
         name, _, role = part.partition(":")
         role = (role or default_roles[min(i, len(default_roles) - 1)]).strip().lower()
         if role not in ROLES:
             role = "frontend" if "front" in role or "ui" in role else "backend" if "back" in role or "api" in role else \
-                "ml" if role in ("ai", "data", "model") else "pitch"
+                "ml" if role in ("ai", "data", "model") else "agents" if "agent" in role else \
+                "integrations" if "integrat" in role or "tool" in role else \
+                "reliability" if role in ("runner", "infra", "sre", "ops-runner") or "reliab" in role else \
+                "devops" if role in ("ci", "ops", "quality") else "pitch"
         out.append({"name": name.strip(), "role": role, "handle": snake(name)})
     return out or [{"name": "You", "role": "backend", "handle": "you"}]
 
@@ -153,7 +246,60 @@ def entity_from(idea: str) -> str:
 
 
 # ---------------------------------------------------------------- 1. init: the hour-1 plan
-def make_plan(idea: str, members: list[dict], stack: str = "react-fastapi", hours: int = 24) -> dict:
+def _cadence(hours: float) -> dict:
+    """Merge rhythm that fits the event: a 24h sprint merges every 2h, a 6-day online hackathon every 4h."""
+    long = hours > 36
+    return {"branches": "short-lived: <handle>/<task-id> (e.g. asha/fe-2)", "merge_every_hours": 4 if long else 2,
+            "max_branch_age_hours": 12 if long else 4, "freeze_at": round(hours * 0.8, 1)}
+
+
+MUST_ROLE_WORDS = [
+    ("devops", r"sonar|quality gate|\bci\b|lint|coverage|deploy|pipeline"),
+    ("reliability", r"restart|resume|plug|crash|unattended|uptime|checkpoint|\blog\b|hours? of|overnight|long run"),
+    ("pitch", r"video|demo|slides|readme|pitch|submission|write-?up|blog|deck"),
+    ("integrations", r"integrat|api key|sdk|webhook|github|coding agent"),
+    ("agents", r"\bagents?\b|framework|orchestr|prompt|llm|multi-agent"),
+    ("frontend", r"\bui\b|screen|dashboard|frontend"),
+    ("backend", r"endpoint|database|backend|auth"),
+    ("ml", r"model|dataset|accuracy|predict"),
+]
+
+
+def plan_must(items: list[str], members: list[dict]) -> list[dict]:
+    """Hackathon must-haves ("Sonar gate@Ravi, 3-min video") → one owner each, so nothing that qualifies you is orphaned."""
+    out, load_ = [], {m["name"]: 0 for m in members}
+    for i, raw in enumerate((x.strip() for x in items if x and x.strip()), 1):
+        what, _, who = raw.partition("@")
+        owner = next((m["name"] for m in members if who and m["name"].lower() == who.strip().lower()), None)
+        if not owner:
+            for role, pat in MUST_ROLE_WORDS:
+                if re.search(pat, what, re.I):
+                    owner = next((m["name"] for m in members if m["role"] == role), None)
+                    if owner:
+                        break
+        owner = owner or min(load_, key=lambda n: load_[n])
+        load_[owner] = load_.get(owner, 0) + 1
+        out.append({"id": f"must-{i}", "what": what.strip(), "owner": owner})
+    return out
+
+
+def due_clock(plan: dict, due: str) -> str:
+    """'by 8.6h' → 'Thu 17 Dec 21:10' using the plan's start time; '' if unknown."""
+    m = re.search(r"by ([\d.]+)h", due or "")
+    try:
+        start = time.mktime(time.strptime(plan.get("created", ""), "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, OverflowError):
+        return ""
+    return time.strftime("%a %d %b %H:%M", time.localtime(start + float(m.group(1)) * 3600)) if m else ""
+
+
+def make_plan(idea: str, members: list[dict], stack: str = "react-fastapi", hours: int = 24,
+              must: list[str] | None = None) -> dict:
+    if stack == "agents":
+        plan = make_agent_plan(idea, members, hours)
+        plan["must"] = plan_must(must or [], members)
+        plan["tasks"] = make_tasks(plan, STACKS["agents"])
+        return plan
     st = STACKS.get(stack, STACKS["react-fastapi"])
     ent = entity_from(idea)
     E, plural = pascal(ent), snake(ent) + "s"
@@ -187,7 +333,7 @@ def make_plan(idea: str, members: list[dict], stack: str = "react-fastapi", hour
                           "response": {"score": "number", "label": "string", "explanation": "string"}})
     for e in endpoints:
         e["owner"] = "backend"
-        e["consumers"] = ["frontend"] + (["mobile"] if "mobile" in roles else [])
+        e["consumers"] = [r for r in ("frontend", "mobile") if r in roles] or ["frontend"]
     modules = []
     for m in members:
         r = m["role"]
@@ -202,13 +348,63 @@ def make_plan(idea: str, members: list[dict], stack: str = "react-fastapi", hour
                 {"name": "DATABASE_URL", "used_by": ["backend"], "example": "sqlite:///./dev.db"},
                 {"name": "ALLOWED_ORIGINS", "used_by": ["backend"], "example": f"http://localhost:{st['frontend']['port']}"}],
         "ports": {"frontend": st["frontend"]["port"], "backend": st["backend"]["port"]},
-        "git": {"branches": "short-lived: <handle>/<task-id> (e.g. asha/fe-2)", "merge_every_hours": 2,
-                "max_branch_age_hours": 4, "freeze_at": round(hours * 0.8, 1)},
+        "git": _cadence(hours), "must": plan_must(must or [], members),
     }
     if "ml" in roles:
         plan["env"].append({"name": "MODEL_PATH", "used_by": ["ml", "backend"], "example": "ml/model.onnx"})
     plan["tasks"] = make_tasks(plan, st)
     return plan
+
+def make_agent_plan(idea: str, members: list[dict], hours: int) -> dict:
+    """Plan for an agent project: the shared contract is the Job the agents hand each other, the run log and a
+    small status API the demo reads, not a CRUD app."""
+    roles = {m["role"] for m in members}
+    api_role = "reliability" if "reliability" in roles else members[0]["role"]
+    fields = [
+        {"name": "id", "type": "string", "note": "uuid"},
+        {"name": "kind", "type": "string", "note": "the chore, e.g. issue_triage | flaky_test | dependency_update"},
+        {"name": "target", "type": "string", "note": "repo, issue or file the job works on"},
+        {"name": "status", "type": "string", "note": "queued | running | needs_review | done | failed"},
+        {"name": "attempt", "type": "number", "note": "1.. ; resume continues the same attempt"},
+        {"name": "agent", "type": "string", "note": "which agent holds it now"},
+        {"name": "checkpoint", "type": "string", "note": "last finished step, so a restart resumes here"},
+        {"name": "started_at", "type": "datetime"},
+        {"name": "finished_at", "type": "datetime"},
+        {"name": "result_url", "type": "string", "note": "PR / comment / report link"},
+    ]
+    endpoints = [
+        {"id": "health", "method": "GET", "path": "/api/health", "response": {"ok": "boolean"}},
+        {"id": "list_jobs", "method": "GET", "path": "/api/jobs", "query": ["limit", "cursor", "status"],
+         "response": {"items": "Job[]", "next_cursor": "string|null"}},
+        {"id": "get_job", "method": "GET", "path": "/api/jobs/{id}", "response": "Job"},
+        {"id": "list_runs", "method": "GET", "path": "/api/runs", "response": {"items": "Run[]"},
+         "note": "one run = one unattended session; read from the run log"},
+    ]
+    for e in endpoints:
+        e["owner"] = api_role
+        e["consumers"] = sorted(roles & {"pitch", "agents", "frontend"}) or ["pitch"]
+    st = STACKS["agents"]
+    modules = []
+    for m in members:
+        info = st.get(m["role"], {})
+        paths = [info["dir"] + "/"] if info.get("dir") else ROLES[m["role"]]["paths"]
+        modules.append({"name": m["role"], "owner": m["name"], "paths": paths, "does": ROLES[m["role"]]["does"]})
+    return {
+        "version": 1, "idea": idea, "stack": "agents", "hours": hours, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "members": members, "modules": modules, "entity": {"name": "Job", "fields": fields}, "endpoints": endpoints,
+        "conventions": {**{k: v for k, v in CONVENTIONS.items() if k not in ("money", "pagination")},
+                        "run_log": "one JSON object per line: {ts, run_id, job_id, agent, step, action, result, ms}",
+                        "checkpoints": "write after every finished step; never hold state only in memory",
+                        "agent_io": "agents take a Job and return a Job; no agent edits another agent's prompt file"},
+        "env": [{"name": "GITHUB_TOKEN", "used_by": ["integrations"], "example": "ghp_xxx (fine-grained, one repo)"},
+                {"name": "SONAR_TOKEN", "used_by": ["devops", "integrations"], "example": "squ_xxx"},
+                {"name": "SONAR_HOST_URL", "used_by": ["devops", "integrations"], "example": "https://sonarcloud.io"},
+                {"name": "LLM_API_KEY", "used_by": ["agents"], "example": ""},
+                {"name": "RUN_LOG_PATH", "used_by": ["reliability"], "example": "logs/run.jsonl"},
+                {"name": "CHECKPOINT_DIR", "used_by": ["reliability"], "example": ".checkpoints"}],
+        "ports": {"status_api": 8000},
+        "git": _cadence(hours),
+    }
 
 
 def make_tasks(plan: dict, st: dict) -> dict:
@@ -255,6 +451,39 @@ def make_tasks(plan: dict, st: dict) -> dict:
         elif r == "mobile":
             steps = [("mo-1", t(0.1), "Generate the API client from `.wren-team/openapi.yaml`; same function names as the web client."),
                      ("mo-2", t(0.5), "Build the one core flow on a real phone."), ("mo-3", t(0.65), "Feature freeze; record demo.")]
+        elif r == "agents":
+            steps = [
+                ("ag-1", t(0.04), "Write `agents/graph.py`: one function per agent (e.g. planner → worker → reviewer). Each takes a "
+                 f"`{E}` (see `.wren-team/contract.py`) and returns a `{E}`. Stub them to return a fixed result first so the "
+                 "runner can wire the loop today."),
+                ("ag-2", t(0.25), "Make ONE chore work end to end on a real repo (e.g. triage 5 real issues). Save the prompts and "
+                 "outputs as evidence."),
+                ("ag-3", t(0.45), "Reviewer agent: rejects a change that fails tests or the quality gate, retries at most N times, then "
+                 f"sets `{E}.status = \"failed\"` with the reason. No silent loops."),
+                ("ag-4", t(0.6), "Guards: max time and tokens per job, and stop-and-ask instead of guessing on risky actions."),
+            ]
+        elif r == "integrations":
+            steps = [
+                ("in-1", t(0.05), "`integrations/`: one client per outside tool, one function per call, each with `fake=True` that "
+                 "returns a recorded response, so agents and runner can work before keys arrive."),
+                ("in-2", t(0.25), "Real calls with keys from env (see `.env.example`): timeouts, retry with backoff, rate limits."),
+                ("in-3", t(0.4), "Record 3 real responses per tool into `.wren-team/mocks/` for tests and the demo."),
+            ]
+        elif r == "reliability":
+            steps = [
+                ("re-1", t(0.05), f"`runner/main.py`: loop that takes queued `{E}`s, calls the agents, and writes every step as one "
+                 "JSON line to `RUN_LOG_PATH` (format in TEAM.md conventions)."),
+                ("re-2", t(0.25), "Checkpoint after each step to `CHECKPOINT_DIR`; `--resume` continues the job that was running. "
+                 "Test it: kill -9 mid-job, restart, the same job finishes (pull-the-plug test)."),
+                ("re-3", t(0.45), "Unattended 1h rehearsal, fix what broke, then start the full long run early (not on the last "
+                 "night). Keep the log file."),
+                ("re-4", t(0.6), "Status API from the run log: " + ", ".join(f"`{e['method']} {e['path']}`" for e in eps) + "."),
+            ]
+        elif r == "devops" and plan.get("stack") == "agents":
+            steps = [("op-1", t(0.05), "CI on every push: tests + the quality scan; the build fails when the quality gate fails."),
+                     ("op-2", t(0.1), "Secrets only in CI/env (never in git); `.env.example` lists every key."),
+                     ("op-3", t(0.4), "A machine for the long run that won't sleep or reboot, plus an alert if the run log goes "
+                      "quiet for 15 min.")]
         elif r == "devops":
             steps = [("op-1", t(0.08), "Deploy skeletons of frontend + backend (free tiers) and paste URLs in README."),
                      ("op-2", t(0.1), "CI: run `wren team check --strict` + tests on every push."),
@@ -265,6 +494,9 @@ def make_tasks(plan: dict, st: dict) -> dict:
                      ("pi-3", t(0.6), "Demo script that follows the exact API flow; keep it under 3 minutes."),
                      ("pi-4", t(0.85), "Rehearse 3×; record the fallback video; README with run steps.")]
         out[m["name"]] = [{"id": i, "due": d, "do": x, "done": False} for i, d, x in steps]
+    for mu in plan.get("must", []):  # hackathon must-haves: each one is a task with a single owner
+        if mu["owner"] in out:
+            out[mu["owner"]].append({"id": mu["id"], "due": t(0.9), "do": f"Must-have to qualify: {mu['what']}", "done": False})
     return out
 
 
@@ -335,9 +567,12 @@ def render_tasks(plan: dict, name: str) -> str:
         lines += [f"**Run:** `{st['run']}`", ""]
     lines += ["## Procedure", ""]
     for t in plan["tasks"].get(name, []):
-        lines.append(f"- [{'x' if t['done'] else ' '}] **{t['id']}** ({t['due']}) — {t['do']}")
+        clock = due_clock(plan, t["due"])
+        lines.append(f"- [{'x' if t['done'] else ' '}] **{t['id']}** ({t['due']}{' · ' + clock if clock else ''}) — {t['do']}")
     lines += ["", "## Rules that keep the merge green",
               f"- Branch `{m['handle']}/<task-id>`, merge to main at least every {plan['git']['merge_every_hours']}h; never older than {plan['git']['max_branch_age_hours']}h.",
+              f"- Starting something? `wren team claim <task-id> --me {name}` first: it stops you if a teammate is already on it.",
+              f"- Give your AI agent `wren team prompt --me {name}` (or the `team_prompt` MCP tool) instead of a hand-written prompt.",
               "- Before every push: `wren team sync` then `wren team check` (the git hook does this for you).",
               "- Need something from another module? `wren team feature \"what you need\"` — never patch their files.",
               f"- Feature freeze at {plan['git']['freeze_at']}h."]
@@ -348,8 +583,7 @@ def write_files(plan: dict, path=None) -> list[Path]:
     r = root(path)
     d = r / TEAM_DIR
     (d / "mocks").mkdir(parents=True, exist_ok=True)
-    (d / "inbox").mkdir(exist_ok=True)
-    written = [save(plan, path)]
+    written: list[Path] = []
 
     def w(p: Path, text: str, overwrite=True):
         if overwrite or not p.exists():
@@ -357,6 +591,15 @@ def write_files(plan: dict, path=None) -> list[Path]:
             p.write_text(text, encoding="utf-8")
             written.append(p)
 
+    # generated views: on a merge conflict keep either side, `wren team sync` regenerates them from the source files
+    w(d / ".gitattributes", "".join(f"{g} merge={MERGE_DRIVER}\n" for g in GENERATED_IN_TEAM_DIR))
+    ga = r / ".gitattributes"
+    old_ga = ga.read_text(encoding="utf-8") if ga.exists() else ""
+    if MERGE_DRIVER not in old_ga:
+        w(ga, old_ga + ("\n" if old_ga and not old_ga.endswith("\n") else "") +
+          f"TEAM.md merge={MERGE_DRIVER}\n.github/CODEOWNERS merge={MERGE_DRIVER}\n")
+    w(d / "feed" / "README.md", "One file per message. `wren team announce` / `feature` / `assign` add files here; "
+      "`wren team sync` shows you the ones addressed to you.\n", overwrite=False)
     w(d / "openapi.yaml", openapi_yaml(plan))
     w(d / "contract.ts", contract_ts(plan))
     w(d / "contract.py", contract_py(plan))
@@ -371,7 +614,12 @@ def write_files(plan: dict, path=None) -> list[Path]:
       f"`.wren-team/contract.py` · OpenAPI: `.wren-team/openapi.yaml` · mocks: `.wren-team/mocks/`\n\n## Conventions (non-negotiable)\n{conv}\n\n"
       f"## Integration rhythm\n- Merge to main every {plan['git']['merge_every_hours']}h · branch age ≤ {plan['git']['max_branch_age_hours']}h · "
       f"freeze at {plan['git']['freeze_at']}h\n- Checkpoints: core flow end-to-end by {round(plan['hours'] * 0.4, 1)}h; "
-      f"full demo by {round(plan['hours'] * 0.65, 1)}h\n\n## Per-person procedures\n" +
+      f"full demo by {round(plan['hours'] * 0.65, 1)}h\n\n" + must_md(plan) +
+      "## Staying in sync\n- `wren team join --me <name> --agent \"<your AI agent>\"` once after cloning\n"
+      "- `wren team board` — who is doing what right now, what's unclaimed, must-haves\n"
+      "- `wren team claim <task-id>` before you start (blocks duplicate work) · `wren team done <task-id>` after\n"
+      "- `wren team prompt` — a ready prompt for your AI agent for your next task\n"
+      "- `wren team assign <name> \"<task>\"` — the lead hands out extra work\n\n## Per-person procedures\n" +
       "\n".join(f"- [{m['name']} ({m['role']})](.wren-team/tasks/{m['handle']}.md)" for m in plan["members"]) + "\n")
     for m in plan["members"]:
         w(d / "tasks" / f"{m['handle']}.md", render_tasks(plan, m["name"]))
@@ -390,13 +638,28 @@ def write_files(plan: dict, path=None) -> list[Path]:
         old = p.read_text(encoding="utf-8") if p.exists() else ""
         if "Team contract (Wren)" not in old:
             w(p, old + agents_note)
-    w(d / "feed.md", "# Team feed\n_Append-only. `wren team announce` / `feature` write here; `wren team sync` reads it._\n", overwrite=False)
     return written
 
 
-def init(idea: str, members: str, stack: str = "react-fastapi", hours: int = 24, path=None) -> tuple[dict, list[Path]]:
-    plan = make_plan(idea, parse_members(members), stack, hours)
-    return plan, write_files(plan, path)
+MERGE_DRIVER = "wren-generated"
+GENERATED_IN_TEAM_DIR = ["contract.ts", "contract.py", "openapi.yaml", "mocks/**", "tasks/**"]
+
+
+def must_md(plan: dict) -> str:
+    if not plan.get("must"):
+        return ""
+    done = {t["id"] for ts in plan.get("tasks", {}).values() for t in ts if t["done"]}
+    rows = "\n".join(f"- [{'x' if m['id'] in done else ' '}] **{m['what']}** — {m['owner']}" for m in plan["must"])
+    return f"## Must-haves to qualify\n{rows}\n\n"
+
+
+def init(idea: str, members: str, stack: str = "react-fastapi", hours: int = 24, path=None,
+         must: list[str] | None = None) -> tuple[dict, list[Path]]:
+    base = make_plan(idea, parse_members(members, stack), stack, hours, must)
+    r = root(path)
+    pp = save(base, r)
+    plan = load(r)
+    return plan, [pp, *write_files(plan, r)]
 
 
 # ---------------------------------------------------------------- 2. check: drift and conflict detection
@@ -618,8 +881,7 @@ def check(path=None, me: str | None = None) -> dict:
     # S12 contract file edited without an announcement in the feed
     if base and any(f.startswith(TEAM_DIR + "/plan.json") or f.endswith("openapi.yaml") for f in
                     git("diff", "--name-only", base, "HEAD", cwd=r).splitlines()):
-        feed = (r / TEAM_DIR / "feed.md")
-        if not feed.exists() or "contract" not in feed.read_text(encoding="utf-8")[-4000:]:
+        if "contract" not in recent_feed(r, 4000):
             findings.append(_f("S12", "high", "Contract changed with no announcement",
                                "Consumers will find out at integration time.", "Use `wren team feature` so the feed tells them.",
                                TEAM_DIR + "/plan.json", None, ["team"]))
@@ -644,22 +906,52 @@ def render_check(findings, plan, s) -> str:
 
 
 # ---------------------------------------------------------------- 3. propagate: features, announcements, sync
-def _feed_append(r: Path, entry: dict):
-    d = r / TEAM_DIR
-    d.mkdir(exist_ok=True)
-    feed = d / "feed.md"
-    if not feed.exists():
-        feed.write_text("# Team feed\n", encoding="utf-8")
+def _stamp() -> str:
+    return time.strftime("%Y%m%dT%H%M%S")
+
+
+def member(plan: dict, name: str | None) -> dict | None:
+    """Find a teammate by name or handle, case-insensitively ('perry', 'Perry', 'meera_k')."""
+    if not name:
+        return None
+    n = name.strip().lower()
+    return next((m for m in plan.get("members", []) if n in (m["name"].lower(), m["handle"])), None)
+
+
+def has_role(plan: dict, role: str) -> bool:
+    return any(m["role"] == role for m in plan.get("members", []))
+
+
+def _feed_append(r: Path, entry: dict) -> Path:
+    """One file per message, so two teammates announcing at the same time never conflict."""
+    d = r / TEAM_DIR / "feed"
+    d.mkdir(parents=True, exist_ok=True)
     to = ", ".join(entry["to"])
-    block = (f"\n## {entry['t']} · {entry['from']} → {to} · {entry['kind']}\n{entry['msg']}\n"
+    block = (f"<!-- to: {','.join(entry['to'])} -->\n## {entry['t']} · {entry['from']} → {to} · {entry['kind']}\n{entry['msg']}\n"
              + "".join(f"- [ ] **{who}:** {what}\n" for who, what in entry.get("actions", [])))
-    with feed.open("a", encoding="utf-8") as f:
-        f.write(block)
-    for who in set(entry["to"]):
-        ib = d / "inbox" / f"{snake(who)}.md"
-        ib.parent.mkdir(exist_ok=True)
-        with ib.open("a", encoding="utf-8") as f:
-            f.write(block)
+    f = d / f"{_stamp()}-{snake(entry['from']) or 'someone'}-{secrets.token_hex(2)}.md"
+    f.write_text(block, encoding="utf-8")
+    return f
+
+
+def feed_entries(r: Path) -> list[tuple[str, list[str], str]]:
+    """(file name, recipients, text) oldest first."""
+    d = r / TEAM_DIR / "feed"
+    out = []
+    for f in sorted(d.glob("*.md")) if d.exists() else []:
+        if f.name == "README.md":
+            continue
+        text = f.read_text(encoding="utf-8")
+        m = re.match(r"<!-- to: (.*?) -->\n", text)
+        out.append((f.name, [x for x in (m.group(1).split(",") if m else []) if x], text[m.end():] if m else text))
+    return out
+
+
+def recent_feed(r: Path, chars: int = 1500) -> str:
+    legacy = r / TEAM_DIR / "feed.md"
+    text = legacy.read_text(encoding="utf-8") if legacy.exists() else ""
+    text += "".join("\n" + t for _, _, t in feed_entries(r))
+    return text[-chars:]
 
 
 def announce(msg: str, to: list[str] | None = None, sender: str | None = None, path=None, kind="note") -> dict:
@@ -670,19 +962,37 @@ def announce(msg: str, to: list[str] | None = None, sender: str | None = None, p
     for t in to or ["team"]:
         if t == "team":
             resolved += [n for n in names if n != sender] or ["team"]
+        elif t in ROLES:
+            resolved.append(owner_by_role(plan, t))
         else:
-            resolved.append(owner_by_role(plan, t) if t in ROLES else t)
+            mm = member(plan, t)
+            resolved.append(mm["name"] if mm else t)
     entry = {"t": time.strftime("%Y-%m-%d %H:%M"), "from": sender or os.environ.get("WREN_ME") or "someone",
              "to": sorted(set(resolved)), "kind": kind, "msg": msg}
-    _feed_append(r, entry)
+    entry["file"] = _feed_append(r, entry)
     return entry
 
 
 FEATURE_VERBS = re.compile(r"\b(add|need|show|let|allow|support|enable|rename|change)\b", re.I)
 
 
+def api_owner_role(plan: dict) -> str:
+    if has_role(plan, "backend"):
+        return "backend"
+    return next((e["owner"] for e in plan.get("endpoints", []) if has_role(plan, e["owner"])), plan["members"][0]["role"])
+
+
+def _write_change(r: Path, ch: dict) -> Path:
+    d = r / TEAM_DIR / "changes"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{_stamp()}-{snake(ch.get('from', '')) or 'someone'}-{ch['id']}.json"
+    f.write_text(json.dumps(ch, indent=2), encoding="utf-8")
+    return f
+
+
 def feature(desc: str, sender: str | None = None, path=None) -> dict:
-    """A teammate wants something new. Work out the additive contract change and who must act."""
+    """A teammate wants something new. Work out the additive contract change and who must act.
+    Stored as its own file in .wren-team/changes/, so two features on the same evening don't collide."""
     r = root(path)
     plan = load(r)
     if not plan:
@@ -691,77 +1001,350 @@ def feature(desc: str, sender: str | None = None, path=None) -> dict:
     ent = snake(E)
     plural = ent + "s"
     words = [w for w in re.findall(r"[a-z]+", desc.lower()) if w not in STOP and not FEATURE_VERBS.match(w)]
+    api_role = api_owner_role(plan)
+    consumers = [x for x in ("frontend", "mobile") if has_role(plan, x)] or [x for x in ("pitch",) if has_role(plan, x)]
+    ops: dict[str, list] = {"add_endpoints": [], "add_fields": [], "rename": []}
     actions, change = [], []
     rename = re.search(r"rename\s+(\S+)\s+to\s+(\S+)", desc)
     newpath = re.search(r"(/api/[^\s]+)", desc)
+    have = {e["id"] for e in plan["endpoints"]}
     if rename:
         old, new = rename.groups()
-        for e in plan["endpoints"]:
-            if norm_path(e["path"]) == norm_path(old):
-                e["path"] = new
-                change.append(f"renamed `{old}` → `{new}` (breaking: keep the old path as an alias for 2h)")
+        if any(norm_path(e["path"]) == norm_path(old) for e in plan["endpoints"]):
+            ops["rename"].append([old, new])
+            change.append(f"renamed `{old}` → `{new}` (breaking: keep the old path as an alias for 2h)")
+        else:
+            change.append(f"no endpoint `{old}` in the contract — nothing renamed")
     elif newpath:
         p = newpath.group(1).rstrip(".,")
         eid = snake(p.replace("/api/", "").replace("{id}", "").replace("/", "_")) or "new_endpoint"
         meth = "POST" if re.search(r"\b(create|submit|send|upload|post|add)\b", desc, re.I) else "GET"
-        plan["endpoints"].append({"id": eid, "method": meth, "path": p, "owner": "backend", "consumers": ["frontend"],
-                                  "response": {"ok": "boolean"}})
-        change.append(f"new endpoint `{meth} {p}` → `{eid}()`")
+        if eid in have:
+            change.append(f"`{eid}()` is already in the contract")
+        else:
+            ops["add_endpoints"].append({"id": eid, "method": meth, "path": p, "owner": api_role, "consumers": consumers,
+                                         "response": {"ok": "boolean"}})
+            change.append(f"new endpoint `{meth} {p}` → `{eid}()`")
     else:
         noun = next((w for w in words if w not in (ent, plural, "page", "screen", "button")), "extra")
         noun = noun.rstrip("s")
         field_like = re.search(r"\b(field|flag|status|tag|category|priority|rating|count|photo|image|deadline|date)\b", desc, re.I)
         if field_like and len(words) <= 4:
             fname = snake(noun if noun != "extra" else field_like.group(1))
-            plan["entity"]["fields"].append({"name": fname, "type": "string", "note": f"added: {desc[:60]}"})
+            ops["add_fields"].append({"name": fname, "type": "string", "note": f"added: {desc[:60]}"})
             change.append(f"new optional field `{E}.{fname}` (additive: old clients keep working)")
         else:
             sub = snake(noun) + "s"
-            for meth, suffix, eid in (("GET", "", f"list_{ent}_{sub}"), ("POST", "", f"create_{ent}_{noun}")):
-                plan["endpoints"].append({"id": eid, "method": meth, "path": f"/api/{plural}/{{id}}/{sub}", "owner": "backend",
-                                          "consumers": ["frontend"], "response": {"items": "object[]"} if meth == "GET" else {"id": "string"}})
+            for meth, eid in (("GET", f"list_{ent}_{sub}"), ("POST", f"create_{ent}_{noun}")):
+                if eid not in have:
+                    ops["add_endpoints"].append({"id": eid, "method": meth, "path": f"/api/{plural}/{{id}}/{sub}",
+                                                 "owner": api_role, "consumers": consumers,
+                                                 "response": {"items": "object[]"} if meth == "GET" else {"id": "string"}})
             change.append(f"new sub-resource `/api/{plural}/{{id}}/{sub}` (list + create) — additive")
-    be, fe = owner_by_role(plan, "backend"), owner_by_role(plan, "frontend")
-    ml = owner_by_role(plan, "ml") if any(m["role"] == "ml" for m in plan["members"]) else None
-    actions.append((be, "implement the new contract piece (stub with a mock first, real later): " + "; ".join(change)))
-    actions.append((fe, "regenerate types from `.wren-team/contract.ts`, add the client function(s), build the UI"))
-    if ml and re.search(r"\b(predict|score|classif|detect|recommend|ai|model)\w*", desc, re.I):
-        actions.append((ml, "extend `predict()` output if needed — keep the signature, add fields only"))
+    owner = owner_by_role(plan, api_role)
+    actions.append((owner, "implement the new contract piece (stub with a mock first, real later): " + "; ".join(change)))
+    for role in ("frontend", "mobile"):  # only people who exist get tasks (no inbox for a role nobody has)
+        if has_role(plan, role):
+            actions.append((owner_by_role(plan, role), "regenerate types from `.wren-team/contract.ts`, add the client function(s), build the UI"))
+    if has_role(plan, "ml") and re.search(r"\b(predict|score|classif|detect|recommend|ai|model)\w*", desc, re.I):
+        actions.append((owner_by_role(plan, "ml"), "extend `predict()` output if needed — keep the signature, add fields only"))
+    if has_role(plan, "agents") and api_role != "agents" and re.search(r"\b(agent|job|prompt|step)\w*", desc, re.I):
+        actions.append((owner_by_role(plan, "agents"), f"use the new contract piece from the agents (read/write `{E}` only)"))
     pitch = next((m["name"] for m in plan["members"] if m["role"] == "pitch"), None)
     if pitch:
         actions.append((pitch, f"decide if this belongs in the demo script: {desc[:80]}"))
-    plan["version"] = plan.get("version", 1) + 1
-    done_ids = {t["id"] for ts in plan.get("tasks", {}).values() for t in ts if t["done"]}
-    plan["tasks"] = make_tasks(plan, STACKS.get(plan["stack"], STACKS["react-fastapi"]))
-    for ts in plan["tasks"].values():
-        for t in ts:
-            t["done"] = t["id"] in done_ids
-    for who, what in actions:  # the feature becomes a concrete task for each person who must act
-        if who in plan["tasks"]:
-            n = sum(1 for t in plan["tasks"][who] if t["id"].startswith("feat-")) + 1
-            plan["tasks"][who].append({"id": f"feat-{plan['version']}-{n}", "due": "next merge", "do": what, "done": False})
+    seen, uniq = set(), []
+    for who, what in actions:
+        if (who, what) not in seen:
+            seen.add((who, what))
+            uniq.append((who, what))
+    actions = uniq
+    sender = sender or os.environ.get("WREN_ME") or "someone"
+    ch = {"id": secrets.token_hex(2), "kind": "feature", "t": time.strftime("%Y-%m-%d %H:%M"), "from": sender,
+          "desc": desc, "ops": ops, "change": change, "actions": [list(a) for a in actions]}
+    cf = _write_change(r, ch)
+    plan = load(r)
     write_files(plan, r)
-    entry = {"t": time.strftime("%Y-%m-%d %H:%M"), "from": sender or os.environ.get("WREN_ME") or "someone",
-             "to": sorted({a for a, _ in actions}), "kind": f"contract v{plan['version']}",
+    entry = {"t": ch["t"], "from": sender, "to": sorted({a for a, _ in actions}), "kind": f"contract v{plan['version']}",
              "msg": f"**Feature:** {desc}\n**Contract change:** " + "; ".join(change), "actions": actions}
-    _feed_append(r, entry)
-    return {"change": change, "actions": actions, "version": plan["version"]}
+    ff = _feed_append(r, entry)
+    return {"change": change, "actions": actions, "version": plan["version"], "files": [cf, ff]}
+
+
+def assign(who: str, what: str, sender: str | None = None, due: str = "", path=None) -> dict:
+    """The lead (or anyone) hands a teammate a piece of work. It shows up in their task list, board and prompt."""
+    r = root(path)
+    plan = load(r)
+    if not plan:
+        raise ValueError("no team plan — run `wren team init` first")
+    m = member(plan, who) or (member(plan, owner_by_role(plan, who)) if who in ROLES else None)
+    if not m:
+        raise ValueError(f"no teammate called {who!r}. Team: {', '.join(x['name'] for x in plan['members'])}")
+    sender = sender or os.environ.get("WREN_ME") or "lead"
+    cid = secrets.token_hex(2)
+    ch = {"id": cid, "kind": "assign", "t": time.strftime("%Y-%m-%d %H:%M"), "from": sender, "desc": what,
+          "task_id": f"asg-{cid}", "due": due or "next merge", "actions": [[m["name"], what]]}
+    cf = _write_change(r, ch)
+    write_files(load(r), r)
+    ff = _feed_append(r, {"t": ch["t"], "from": sender, "to": [m["name"]], "kind": "assigned",
+                          "msg": f"**New task `asg-{cid}`:** {what}"})
+    return {"task_id": f"asg-{cid}", "to": m["name"], "files": [cf, ff]}
+
+
+def _seen_file(r: Path, me: str) -> Path:
+    base = r / ".git" if (r / ".git").is_dir() else r / ".wren"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / f"wren-team-seen-{snake(me)}.json"
+
+
+def ensure_merge_driver(r: Path) -> bool:
+    """Generated files (contract, TEAM.md, task lists) are marked merge=wren-generated; this tells git what that is."""
+    if not (r / ".git").exists():
+        return False
+    git("config", f"merge.{MERGE_DRIVER}.name", "Wren regenerates this file after the merge", cwd=r)
+    git("config", f"merge.{MERGE_DRIVER}.driver", "true", cwd=r)
+    return True
+
+
+def _pull(r: Path) -> str:
+    """Pull with rebase. Returns '' or a plain-language problem; never leaves the repo silently mid-rebase."""
+    try:
+        p = subprocess.run(["git", "pull", "--rebase", "--autostash"], cwd=r, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"git pull failed: {e}"
+    if p.returncode == 0:
+        return ""
+    conflicted = git("diff", "--name-only", "--diff-filter=U", cwd=r).splitlines()
+    gen = [f for f in conflicted if f in ("TEAM.md", ".github/CODEOWNERS") or
+           (f.startswith(TEAM_DIR + "/") and not f.startswith((TEAM_DIR + "/changes", TEAM_DIR + "/status", TEAM_DIR + "/feed")))]
+    if conflicted and len(gen) == len(conflicted):  # only generated views: take theirs and regenerate below
+        for f in gen:
+            git("checkout", "--theirs", "--", f, cwd=r)
+            git("add", "--", f, cwd=r)
+        c = subprocess.run(["git", "-c", "core.editor=true", "rebase", "--continue"], cwd=r, capture_output=True, text=True)
+        if c.returncode == 0:
+            return ""
+    if conflicted:
+        return ("git pull stopped on a conflict in: " + ", ".join(conflicted) +
+                ". Fix those files (or `git rebase --abort`), then run `wren team sync` again.")
+    return "git pull failed: " + (p.stderr.strip().splitlines() or ["unknown error"])[-1]
 
 
 def sync(me: str, path=None, pull: bool = True) -> dict:
     r = root(path)
-    if pull:
-        git("pull", "--rebase", "--autostash", cwd=r)
-    ib = r / TEAM_DIR / "inbox" / f"{snake(me)}.md"
-    seen_f = r / ".wren" / f"team-seen-{snake(me)}"
-    text = ib.read_text(encoding="utf-8") if ib.exists() else ""
-    seen = int(seen_f.read_text()) if seen_f.exists() else 0
-    new = text[seen:]
-    seen_f.parent.mkdir(parents=True, exist_ok=True)
-    seen_f.write_text(str(len(text)))
+    ensure_merge_driver(r)
+    problem = _pull(r) if pull and (r / ".git").exists() and git("remote", cwd=r) else ""
     plan = load(r)
+    mm = member(plan or {}, me)
+    me = mm["name"] if mm else me
+    if plan and not problem:
+        write_files(plan, r)  # regenerate contract / TEAM.md / task lists from the source files
+    sf = _seen_file(r, me)
+    try:
+        seen = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
+    except json.JSONDecodeError:
+        seen = {}
+    seen_files = set(seen.get("files", []))
+    new_parts = []
+    ib = r / TEAM_DIR / "inbox" / f"{snake(me)}.md"  # inbox from older Wren versions
+    if ib.exists():
+        text = ib.read_text(encoding="utf-8")
+        new_parts.append(text[int(seen.get("inbox_offset", 0)):].strip())
+        seen["inbox_offset"] = len(text)
+    for fname, to, text in feed_entries(r):
+        if fname not in seen_files and (me in to or "team" in to):
+            new_parts.append(text.strip())
+        seen_files.add(fname)
+    seen["files"] = sorted(seen_files)
+    sf.write_text(json.dumps(seen), encoding="utf-8")
     mine = [t for t in (plan or {}).get("tasks", {}).get(me, []) if not t["done"]]
-    return {"new": new.strip(), "open_tasks": mine}
+    return {"new": "\n\n".join(x for x in new_parts if x).strip(), "open_tasks": mine, "problem": problem}
+
+
+def join(me: str, agent: str = "", path=None) -> str:
+    """Run once after cloning: records who you are and which AI agent you use, sets up git so team files merge cleanly."""
+    r = root(path)
+    plan = load(r)
+    if not plan:
+        raise ValueError("no team plan here — pull the repo first (the lead runs `wren team init`)")
+    m = member(plan, me)
+    if not m:
+        raise ValueError(f"{me!r} is not in the team plan. Team: {', '.join(x['name'] for x in plan['members'])}")
+    st = status_of(r, m["name"])
+    if agent:
+        st["agent"] = agent
+    save_status(r, m["name"], st)
+    ensure_merge_driver(r)
+    install_hook(r)
+    write_files(load(r), r)
+    return m["name"]
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2 and w not in STOP}
+
+
+def _same_work(a: str, b: str) -> float:
+    wa, wb = _words(a), _words(b)
+    jac = len(wa & wb) / len(wa | wb) if wa and wb else 0
+    return max(jac, SequenceMatcher(None, a.lower(), b.lower()).ratio() * 0.9)
+
+
+def _task(plan: dict, tid: str) -> tuple[str, dict] | None:
+    for who, ts in plan.get("tasks", {}).items():
+        for t in ts:
+            if t["id"] == tid:
+                return who, t
+    return None
+
+
+def _age(ts: str) -> float:
+    try:
+        return (time.time() - time.mktime(time.strptime(ts, "%Y-%m-%dT%H:%M:%S"))) / 3600
+    except (ValueError, OverflowError):
+        return 0.0
+
+
+def claim(me: str, what: str, path=None, force: bool = False) -> dict:
+    """'I'm starting this.' Blocks if a teammate already claimed the same task or work that reads the same."""
+    r = root(path)
+    plan = load(r)
+    if not plan:
+        raise ValueError("no team plan — run `wren team init` first")
+    m = member(plan, me)
+    if not m:
+        raise ValueError(f"who are you? {me!r} is not in the team plan")
+    me = m["name"]
+    found = _task(plan, what.strip())
+    tid, text = (found[1]["id"], found[1]["do"]) if found else ("", what.strip())
+    conflicts = []
+    if found and found[0] != me:
+        conflicts.append(f"`{tid}` is on {found[0]}'s list — ask them or the lead (`wren team assign`) before taking it")
+    if found and found[1]["done"]:
+        conflicts.append(f"`{tid}` is already marked done")
+    for other, st in plan["status"].items():
+        if other == me:
+            continue
+        for c in st["claims"]:
+            if tid and c.get("task") == tid:
+                conflicts.append(f"{other} claimed `{tid}` {_age(c['t']):.1f}h ago")
+            elif _same_work(text, c.get("what", "")) >= 0.55:
+                conflicts.append(f"{other} is already on similar work {_age(c['t']):.1f}h ago: \"{c['what'][:90]}\"")
+    if conflicts and not force:
+        return {"ok": False, "conflicts": conflicts}
+    st = status_of(r, me)
+    st["claims"] = [c for c in st["claims"] if not (tid and c.get("task") == tid)]
+    st["claims"].append({"task": tid, "what": text, "t": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    save_status(r, me, st)
+    return {"ok": True, "conflicts": conflicts, "task": tid, "what": text}
+
+
+def release(me: str, what: str = "", path=None) -> int:
+    r = root(path)
+    plan = load(r) or {}
+    m = member(plan, me)
+    me = m["name"] if m else me
+    st = status_of(r, me)
+    keep = [c for c in st["claims"] if what and c.get("task") != what and what.lower() not in c.get("what", "").lower()]
+    n = len(st["claims"]) - len(keep)
+    st["claims"] = keep
+    save_status(r, me, st)
+    return n
+
+
+def board(path=None, stale_hours: float = 6) -> str:
+    """Who is doing what right now, what nobody has picked up, and the must-haves — the lead's one screen."""
+    r = root(path)
+    plan = load(r)
+    if not plan:
+        return "No team plan yet. Run `wren team init`."
+    out = [f"# Team board — {plan['idea'][:70]}", f"_contract v{plan['version']} · {time.strftime('%a %d %b %H:%M')}_", "",
+           "| Who | Role | Agent | Doing now | Next | Done |", "|---|---|---|---|---|---|"]
+    claimed = set()
+    for m in plan["members"]:
+        st = plan["status"][m["name"]]
+        ts = plan["tasks"].get(m["name"], [])
+        doing = []
+        for c in st["claims"]:
+            claimed.add(c.get("task"))
+            age = _age(c["t"])
+            doing.append(f"{c.get('task') or ''} {c['what'][:50]} ({age:.1f}h{' ⚠ stale' if age > stale_hours else ''})".strip())
+        nxt = next((t for t in ts if not t["done"] and t["id"] not in claimed), None)
+        out.append(f"| {m['name']} | {m['role']} | {st['agent'] or '—'} | {'<br>'.join(doing) or '— idle'} | "
+                   f"{(nxt['id'] + ' ' + nxt['do'][:50]) if nxt else '—'} | {sum(t['done'] for t in ts)}/{len(ts)} |")
+    if plan.get("must"):
+        out += ["", "## Must-haves to qualify"]
+        for mu in plan["must"]:
+            t = _task(plan, mu["id"])
+            state = "✅ done" if t and t[1]["done"] else "🔧 in progress" if mu["id"] in claimed else "⬜ not started"
+            out.append(f"- {state} — **{mu['what']}** ({mu['owner']})")
+    late = []
+    hours_in = _age(plan.get("created", ""))
+    for who, ts in plan["tasks"].items():
+        for t in ts:
+            mt = re.search(r"by ([\d.]+)h", t["due"])
+            if not t["done"] and t["id"] not in claimed and mt and float(mt.group(1)) < hours_in:
+                late.append(f"- `{t['id']}` {who}: {t['do'][:80]} (was due {t['due']})")
+    if late:
+        out += ["", "## Overdue and nobody on it"] + late[:10]
+    feed = feed_entries(r)[-5:]
+    if feed:
+        out += ["", "## Latest messages"] + [f"- {t.splitlines()[0].lstrip('# ')}" for _, _, t in feed]
+    return "\n".join(out) + "\n"
+
+
+def prompt(me: str, task_id: str = "", path=None) -> str:
+    """A ready-to-paste prompt for this teammate's own AI agent: their task, their folders, the contract, and what
+    teammates are doing right now so the agent doesn't duplicate it or edit their files."""
+    r = root(path)
+    plan = load(r)
+    if not plan:
+        return "No team plan in this repo."
+    m = member(plan, me)
+    if not m:
+        return f"{me!r} is not in the team plan ({', '.join(x['name'] for x in plan['members'])})."
+    me = m["name"]
+    mod = next((x for x in plan["modules"] if x["owner"] == me), {"paths": [], "name": m["role"]})
+    st = plan["status"][me]
+    mine = plan["tasks"].get(me, [])
+    claimed = [c.get("task") for c in st["claims"]]
+    t = next((x for x in mine if x["id"] == task_id), None) if task_id else \
+        next((x for x in mine if x["id"] in claimed and not x["done"]), None) or next((x for x in mine if not x["done"]), None)
+    if not t:
+        return f"{me} has no open tasks. Ask the lead: `wren team board`."
+    others = [f"- {o}: {c.get('task') or ''} {c['what'][:100]}".rstrip() for o, s in plan["status"].items() if o != me
+              for c in s["claims"]]
+    owned_by_others = [f"{x['owner']}: {', '.join(x['paths'])}" for x in plan["modules"] if x["owner"] != me]
+    musts = [mu["what"] for mu in plan.get("must", []) if mu["owner"] == me]
+    clock = due_clock(plan, t["due"])
+    guide = "CLAUDE.md" if "claude" in st["agent"].lower() else "AGENTS.md"
+    lines = [f"You are the coding agent for {me} ({m['role']}) on a team project: {plan['idea']}",
+             f"Read `TEAM.md`, `{guide}` and `.wren-team/contract.py` (or `.ts`) before writing code.", "",
+             f"## Task {t['id']} (due {t['due']}{' · ' + clock if clock else ''})", t["do"], "",
+             "## You may edit only", *(f"- `{p}`" for p in mod["paths"]),
+             "- your own status file `.wren-team/status/" + snake(me) + ".json` (via wren commands)", "",
+             "## Don't edit (other owners)", *(f"- {x}" for x in owned_by_others), "",
+             f"## Shared contract (v{plan['version']}) — use these exact names, never change them yourself",
+             f"- {plan['entity']['name']}: " + ", ".join(f"{f['name']}:{f['type']}" for f in plan["entity"]["fields"]),
+             *(f"- {e['method']} {e['path']} → {e['id']}() [owner {e['owner']}]" for e in plan["endpoints"]),
+             "- Conventions: " + "; ".join(f"{k}={v}" for k, v in list(plan["conventions"].items())[:8]), ""]
+    if others:
+        lines += ["## Teammates are working on these right now — don't do them again", *others, ""]
+    if musts:
+        lines += ["## Hackathon must-haves you own (don't break them)", *(f"- {x}" for x in musts), ""]
+    lines += ["## Rules",
+              "- Smallest change that finishes the task; follow existing patterns; no new paid services.",
+              "- Need a change in someone else's folder or the contract? Run `wren team feature \"<what you need>\"` "
+              "(or the team_feature MCP tool) instead of editing it.",
+              "- Never commit secrets; new env vars go in `.env.example`.", "",
+              "## When you finish",
+              "1. `wren team check` — fix every 🔴 item in your folders.",
+              f"2. `wren team done {t['id']} --me {me}` and commit `.wren-team/status/` together with your code.",
+              "3. Reply with: what changed (files), how to verify (commands), anything a teammate must know.", ""]
+    news = recent_feed(r, 800).strip()
+    if news:
+        lines += ["## Latest team news", news]
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def context(me: str | None = None, path=None) -> str:
@@ -771,6 +1354,8 @@ def context(me: str | None = None, path=None) -> str:
     if not plan:
         return "No team plan in this repo."
     me = me or os.environ.get("WREN_ME") or ""
+    mm = member(plan, me)
+    me = mm["name"] if mm else me
     mod = next((m for m in plan["modules"] if m["owner"] == me), None)
     parts = [f"Team project: {plan['idea']} (contract v{plan.get('version', 1)}, stack {plan['stack']})",
              "Conventions: " + "; ".join(f"{k}={v}" for k, v in plan["conventions"].items()),
@@ -782,21 +1367,35 @@ def context(me: str | None = None, path=None) -> str:
         tasks = [t for t in plan["tasks"].get(me, []) if not t["done"]]
         if tasks:
             parts.append("Your next tasks: " + " | ".join(f"{t['id']} {t['due']}: {t['do']}" for t in tasks[:3]))
-    feed = r / TEAM_DIR / "feed.md"
-    if feed.exists():
-        parts.append("Recent team feed:\n" + feed.read_text(encoding="utf-8")[-1500:])
+    busy = [f"{o}: {c.get('task') or ''} {c['what'][:80]}" for o, s in plan["status"].items() if o != me for c in s["claims"]]
+    if busy:
+        parts.append("Teammates are working on (don't duplicate): " + " | ".join(busy))
+    feed = recent_feed(r)
+    if feed.strip():
+        parts.append("Recent team feed:\n" + feed)
     return "\n".join(parts)
 
 
 def done(me: str, task_id: str, path=None) -> bool:
+    """Marks your task done in YOUR status file only, and re-renders only your task list — no shared file is touched."""
     r = root(path)
     plan = load(r)
-    for t in (plan or {}).get("tasks", {}).get(me, []):
-        if t["id"] == task_id:
-            t["done"] = True
-            write_files(plan, r)
-            return True
-    return False
+    m = member(plan or {}, me)
+    if not plan or not m:
+        return False
+    me = m["name"]
+    if not any(t["id"] == task_id for t in plan["tasks"].get(me, [])):
+        return False
+    st = status_of(r, me)
+    if task_id not in st["done"]:
+        st["done"].append(task_id)
+    st["claims"] = [c for c in st["claims"] if c.get("task") != task_id]
+    save_status(r, me, st)
+    plan = load(r)
+    p = r / TEAM_DIR / "tasks" / f"{m['handle']}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(render_tasks(plan, me), encoding="utf-8")
+    return True
 
 
 def install_hook(path=None) -> Path | None:
@@ -804,9 +1403,48 @@ def install_hook(path=None) -> Path | None:
     hooks = r / ".git" / "hooks"
     if not hooks.exists():
         return None
+    ensure_merge_driver(r)
     h = hooks / "pre-push"
+    # never block a push just because wren isn't installed (e.g. the box running the agents overnight)
     h.write_text("#!/bin/sh\n# installed by wren team hook — blocks pushes that would break the team build\n"
+                 "[ -n \"$WREN_SKIP_HOOK\" ] && exit 0\n"
+                 "command -v wren >/dev/null 2>&1 || { echo 'wren not installed here; skipping team check'; exit 0; }\n"
                  "wren team check --strict || { echo 'wren: fix the 🔴 items above (or push with --no-verify)'; exit 1; }\n",
                  encoding="utf-8")
     h.chmod(0o755)
     return h
+
+
+def publish(paths: list[Path], msg: str, path=None, branch: str = "main") -> str:
+    """Put coordination files (your status, a feed message, a change request) straight onto origin/<branch> as one
+    tiny commit, whatever branch you're on. They are files only you write, so this never conflicts, and teammates see
+    your claim on their next sync instead of when your feature branch merges hours later. Returns '' or a problem."""
+    r = root(path)
+    if not (r / ".git").exists() or not git("remote", cwd=r):
+        return "no git remote — commit and push .wren-team/ yourself"
+    rels = [Path(p).resolve().relative_to(r).as_posix() for p in paths if Path(p).exists()]
+    if not rels:
+        return ""
+    env_base = {**os.environ, "GIT_INDEX_FILE": str(r / ".git" / "wren-publish-index")}
+
+    def run(*a, env=None):
+        return subprocess.run(["git", *a], cwd=r, capture_output=True, text=True, timeout=60, env=env)
+
+    for _ in range(3):  # a teammate may publish at the same moment: refetch and retry
+        if run("fetch", "-q", "origin", branch).returncode != 0:
+            return f"couldn't fetch origin/{branch} — commit and push .wren-team/ yourself"
+        if run("read-tree", f"origin/{branch}", env=env_base).returncode != 0:
+            return "couldn't read the remote tree"
+        for rel in rels:
+            blob = run("hash-object", "-w", "--", rel).stdout.strip()
+            run("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", env=env_base)
+        tree = run("write-tree", env=env_base).stdout.strip()
+        if tree == run("rev-parse", f"origin/{branch}^{{tree}}").stdout.strip():
+            return ""  # already there
+        commit = run("commit-tree", tree, "-p", f"origin/{branch}", "-m", f"wren team: {msg}").stdout.strip()
+        if not commit:
+            return "couldn't create the commit (is git user.name/email set?)"
+        p = run("push", "-q", "--no-verify", "origin", f"{commit}:refs/heads/{branch}")
+        if p.returncode == 0:
+            return ""
+    return f"couldn't push to {branch} (protected branch?) — commit and push .wren-team/ yourself"

@@ -1153,3 +1153,106 @@ class ScaffoldBridge(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TeamTogether(unittest.TestCase):
+    """Four people, one remote: the things that broke when we simulated a real 4-person online hackathon."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        g = lambda *a, cwd=self.d: subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True)  # noqa: E731
+        self.g = g
+        g("init", "-q", "--bare", "remote.git")
+        g("symbolic-ref", "HEAD", "refs/heads/main", cwd=self.d / "remote.git")
+        self.lead = self.clone("lead")
+        team.init("Overnight agent team that fixes flaky tests", "Perry:agents,Asha:integrations,Ravi:reliability,Meera:pitch",
+                  stack="agents", hours=144, path=self.lead,
+                  must=["quality gate passing on main", "6 hours unattended with a log", "demo video under 3 minutes", "Use X@Asha"])
+        g("add", "-A", cwd=self.lead)
+        g("commit", "-qm", "plan", cwd=self.lead)
+        g("push", "-q", "origin", "HEAD:main", cwd=self.lead)
+        self.a, self.b = self.clone("a"), self.clone("b")
+        for c in (self.lead, self.a, self.b):
+            team.ensure_merge_driver(c)
+
+    def clone(self, name):
+        self.g("clone", "-q", "remote.git", name)
+        c = self.d / name
+        for k, v in (("user.email", "t@t"), ("user.name", name), ("pull.rebase", "true")):
+            self.g("config", k, v, cwd=c)
+        if not (c / ".git" / "HEAD").read_text().strip().endswith("main"):
+            self.g("checkout", "-q", "-b", "main", cwd=c)
+        return c
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def push(self, c, msg):
+        self.g("add", "-A", cwd=c)
+        self.g("commit", "-qm", msg, cwd=c)
+        r = team.sync("x", c)
+        self.assertEqual(r["problem"], "", r["problem"])
+        self.assertEqual(self.g("push", "-q", "origin", "HEAD:main", cwd=c).returncode, 0)
+
+    def test_agent_plan_and_must_haves(self):
+        plan = team.load(self.lead)
+        self.assertEqual(plan["entity"]["name"], "Job")
+        self.assertEqual({m["role"] for m in plan["members"]}, {"agents", "integrations", "reliability", "pitch"})
+        owners = {m["what"]: m["owner"] for m in plan["must"]}
+        self.assertEqual(owners["6 hours unattended with a log"], "Ravi")
+        self.assertEqual(owners["demo video under 3 minutes"], "Meera")
+        self.assertEqual(owners["Use X"], "Asha")
+        self.assertEqual(plan["git"]["merge_every_hours"], 4)          # 6-day event, not a 24h sprint
+        self.assertTrue(any(t["id"] == "re-2" and "kill -9" in t["do"] for t in plan["tasks"]["Ravi"]))
+        self.assertIn("Must-haves to qualify", (self.lead / "TEAM.md").read_text(encoding="utf-8"))
+
+    def test_parallel_features_and_done_dont_conflict(self):
+        team.done("Asha", "in-1", self.a)
+        team.feature("need /api/runs/{id}/steps", sender="Asha", path=self.a)
+        team.done("Ravi", "re-1", self.b)
+        team.feature("add a priority field to jobs", sender="Ravi", path=self.b)
+        self.push(self.a, "asha")
+        self.push(self.b, "ravi")                        # rebases over Asha's push: must not conflict
+        self.assertEqual(self.g("diff", "--name-only", "--diff-filter=U", cwd=self.b).stdout.strip(), "")
+        self.assertFalse((self.b / ".git" / "rebase-merge").exists())
+        self.assertIn("priority", (self.b / ".wren-team/contract.py").read_text(encoding="utf-8"))  # views rebuilt
+        self.assertIn("runs_steps", (self.b / ".wren-team/contract.py").read_text(encoding="utf-8"))
+        plan = team.load(self.b)
+        self.assertEqual(plan["version"], 3)
+        self.assertTrue(any(e["path"] == "/api/runs/{id}/steps" for e in plan["endpoints"]))
+        self.assertTrue(any(f["name"] == "priority" for f in plan["entity"]["fields"]))
+        feats = [t["id"] for ts in plan["tasks"].values() for t in ts if t["id"].startswith("feat-")]
+        self.assertGreaterEqual(len({f.split("-")[1] for f in feats}), 2)   # both features' tasks survive
+        done = {t["id"] for ts in plan["tasks"].values() for t in ts if t["done"]}
+        self.assertTrue({"in-1", "re-1"} <= done)
+        self.assertNotIn("frontend", {t for ts in [plan["tasks"]] for t in ts})  # no ghost teammate
+
+    def test_claims_block_duplicate_work_across_clones(self):
+        self.assertTrue(team.claim("Ravi", "write the checkpoint and resume logic for jobs", self.b)["ok"])
+        self.assertEqual(team.publish([self.b / ".wren-team/status/ravi.json"], "claim", self.b), "")
+        team.sync("Meera", self.a)
+        r = team.claim("meera", "checkpoint and resume logic for jobs", self.a)
+        self.assertFalse(r["ok"])
+        self.assertIn("Ravi", r["conflicts"][0])
+        self.assertFalse(team.claim("Meera", "re-2", self.a)["ok"])            # Ravi's task
+        self.assertTrue(team.claim("Meera", "record the demo video", self.a)["ok"])
+        board = team.board(self.a)
+        self.assertIn("checkpoint and resume", board)
+        self.assertIn("Must-haves to qualify", board)
+
+    def test_assign_and_prompt(self):
+        r = team.assign("Meera", "Record a 20s clip of the restart", sender="Perry", path=self.lead)
+        plan = team.load(self.lead)
+        self.assertTrue(any(t["id"] == r["task_id"] for t in plan["tasks"]["Meera"]))
+        team.claim("Ravi", "re-1", self.lead)
+        p = team.prompt("Meera", r["task_id"], self.lead)
+        self.assertIn("Record a 20s clip", p)
+        self.assertIn("Ravi: re-1", p)                                     # sees what teammates are on
+        self.assertIn("docs/", p)
+        self.assertIn(f"wren team done {r['task_id']}", p)
+        self.assertIn(team.sync("Meera", self.lead, pull=False)["new"].split("\n")[0][:3], "## ")
+
+    def test_hook_does_not_block_without_wren(self):
+        h = team.install_hook(self.lead).read_text()
+        self.assertIn("command -v wren", h)
+        self.assertIn("WREN_SKIP_HOOK", h)

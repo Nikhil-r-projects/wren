@@ -353,20 +353,43 @@ def cmd_debt(a):
 
 
 def cmd_team(a):
+    try:
+        _cmd_team(a)
+    except ValueError as e:  # no plan, unknown teammate, … → one plain line, not a traceback
+        raise SystemExit(f"wren: {e}")
+
+
+def _cmd_team(a):
     from wren import team, team_scenarios
+
+    def share(paths, msg):  # coordination files go straight to main so teammates see them on their next sync
+        if a.no_push:
+            print(DIM("   Not pushed (--no-push): commit and push .wren-team/ yourself."))
+            return
+        problem = team.publish(paths, msg, a.project)
+        print(f"   ⚠ {problem}" if problem else DIM("   Shared with the team (pushed to main)."))
+
+    def status_file(name):
+        return team.root(a.project) / team.TEAM_DIR / "status" / f"{team.snake(name)}.json"
     cfg = config.load()
     me = a.me or os.environ.get("WREN_ME") or cfg.get("team", {}).get("me") or ""
+    need_me = 'who are you? add --me <your name>   (or once: wren team join --me <name>)'
     if a.action == "init":
         if not a.text:
-            raise SystemExit('usage: wren team init "<idea>" --members "Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch"')
-        plan, files = team.init(" ".join(a.text), a.members or "", a.stack, a.hours, a.project)
+            raise SystemExit('usage: wren team init "<idea>" --members "Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch" '
+                             '[--stack agents] [--must "quality gate, 6h unattended log@Ravi, 3-min video"]')
+        must = [x for x in (a.must or "").split(",") if x.strip()]
+        plan, files = team.init(" ".join(a.text), a.members or "", a.stack, a.hours, a.project, must)
         hook = team.install_hook(a.project)
         print(f"{OK} Team plan for {len(plan['members'])} people · {len(plan['endpoints'])} endpoints · stack {plan['stack']}")
         for m in plan["members"]:
             print(f"   {ACC(m['name']):12} {m['role']:9} → .wren-team/tasks/{m['handle']}.md")
         print(f"   Contract: .wren-team/contract.ts / contract.py / openapi.yaml · mocks in .wren-team/mocks/")
         print(f"   {'pre-push check installed' if hook else 'run `git init` then `wren team hook` for the pre-push check'}")
-        print(DIM("   Commit .wren-team/, TEAM.md, .github/CODEOWNERS and push — every teammate then runs: wren team sync --me <name>"))
+        for mu in plan.get("must", []):
+            print(f"   must-have {mu['id']}: {mu['what']} → {mu['owner']}")
+        print(DIM("   Commit .wren-team/, TEAM.md, .gitattributes, .github/CODEOWNERS and push — every teammate then runs:\n"
+                  "   wren team join --me <name> --agent \"<their AI agent>\""))
     elif a.action == "check":
         r = team.check(a.project, me)
         print(r["markdown"])
@@ -377,7 +400,7 @@ def cmd_team(a):
         print(f"{OK} Contract v{r['version']}: " + "; ".join(r["change"]))
         for who, what in r["actions"]:
             print(f"   → {ACC(who)}: {what}")
-        print(DIM("   Commit and push .wren-team/ so they see it on `wren team sync`."))
+        share(r["files"], f"feature from {me or 'someone'}")
         from wren import scaffold_link as sl
         r = team.root(a.project)
         if sl.read_binding(r):  # connected to a Scaffold engine: their agents see it immediately too
@@ -388,18 +411,64 @@ def cmd_team(a):
                 print(f"   {DIM('Scaffold not updated: ' + str(e))}")
     elif a.action == "announce":
         e = team.announce(" ".join(a.text), a.to.split(",") if a.to else None, me or None, a.project)
-        print(f"{OK} Told {', '.join(e['to'])}. Commit + push .wren-team/feed.md.")
+        print(f"{OK} Told {', '.join(e['to'])}.")
+        share([e["file"]], f"message from {me or 'someone'}")
     elif a.action == "sync":
         if not me:
-            raise SystemExit("who are you? wren team sync --me <your name>   (or: wren config set team.me <name>)")
+            raise SystemExit(need_me)
         r = team.sync(me, a.project, pull=not a.no_pull)
+        if r["problem"]:
+            print(f"⚠ {r['problem']}")
         print(r["new"] or f"{OK} Nothing new for {me}.")
         if r["open_tasks"]:
             print(ACC("\n Your next tasks"))
             for t in r["open_tasks"][:4]:
                 print(f"   {t['id']} {DIM(t['due'])}  {t['do']}")
     elif a.action == "done":
-        print(OK if team.done(me, a.text[0], a.project) else "no such task")
+        if not me or not a.text:
+            raise SystemExit("usage: wren team done <task-id> --me <name>")
+        if not team.done(me, a.text[0], a.project):
+            raise SystemExit(f"no task {a.text[0]!r} on {me}'s list (see `wren team board`)")
+        print(f"{OK} {a.text[0]} done.")
+        share([status_file(me)], f"{me} finished {a.text[0]}")
+    elif a.action == "join":
+        if not me:
+            raise SystemExit(need_me)
+        name = team.join(me, a.agent or "", a.project)
+        config.save(config.set_value(cfg, "team.me", name))  # this machine is you from now on
+        print(f"{OK} You are {name}{' using ' + a.agent if a.agent else ''}. Git is set up so team files merge cleanly.")
+        share([status_file(name)], f"{name} joined")
+        print(DIM(f"   Next: wren team board · wren team claim <task-id> --me {name} · wren team prompt --me {name}"))
+    elif a.action == "claim":
+        if not me or not a.text:
+            raise SystemExit('usage: wren team claim <task-id or "what you are starting"> --me <name> [--force]')
+        if not a.no_push:
+            team.sync(me, a.project)  # compare against the newest claims, not yesterday's
+        r = team.claim(me, " ".join(a.text), a.project, force=a.force)
+        for c in r["conflicts"]:
+            print(f"⚠ {c}")
+        if r["ok"]:
+            print(f"{OK} Claimed {r['task'] or r['what'][:60]}.")
+            share([status_file(me)], f"{me} started {r['task'] or r['what'][:50]}")
+        else:
+            raise SystemExit("Not claimed — talk to them first, or add --force if it really is different work.")
+    elif a.action == "release":
+        if not me:
+            raise SystemExit(need_me)
+        print(f"{OK} Released {team.release(me, ' '.join(a.text), a.project)} claim(s).")
+        share([status_file(me)], f"{me} released work")
+    elif a.action == "board":
+        print(team.board(a.project))
+    elif a.action == "prompt":
+        if not me:
+            raise SystemExit(need_me)
+        print(team.prompt(me, a.text[0] if a.text else "", a.project))
+    elif a.action == "assign":
+        if len(a.text) < 2:
+            raise SystemExit('usage: wren team assign <name or role> "<what to do>" --me <lead>')
+        r = team.assign(a.text[0], " ".join(a.text[1:]), me or None, path=a.project)
+        print(f"{OK} {r['task_id']} → {r['to']}.")
+        share(r["files"], f"task for {r['to']}")
     elif a.action == "context":
         print(team.context(me, a.project))
     elif a.action == "hook":
@@ -610,13 +679,18 @@ def main(argv=None) -> int:
     s.add_argument("--explain", action="store_true", help="ask your AI brain what to fix first")
     s.set_defaults(fn=cmd_debt)
     s = sub.add_parser("team", help="team mode: contract, owners, drift check, change propagation (4–5 people)")
-    s.add_argument("action", choices=["init", "check", "feature", "announce", "sync", "done", "context", "hook", "scenarios",
-                                      "connect", "push", "pull"])
+    s.add_argument("action", choices=["init", "join", "board", "claim", "release", "done", "prompt", "assign", "check", "feature",
+                                      "announce", "sync", "context", "hook", "scenarios", "connect", "push", "pull"])
     s.add_argument("--engine", help="Scaffold engine URL (team connect)")
     s.add_argument("--project", dest="scaffold_project", help="Scaffold project id (team connect)")
     s.add_argument("text", nargs="*")
     s.add_argument("--members", help='"Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch"')
-    s.add_argument("--stack", default="react-fastapi", choices=["react-fastapi", "react-express", "nextjs"])
+    s.add_argument("--stack", default="react-fastapi", choices=["react-fastapi", "react-express", "nextjs", "agents"],
+                   help="agents = an AI-agent team doing a chore unattended (job contract, run log, checkpoints)")
+    s.add_argument("--must", help='hackathon must-haves, comma list; "what@Name" picks the owner')
+    s.add_argument("--agent", help="team join: the AI agent you use (Claude Code, Cursor, Copilot, …)")
+    s.add_argument("--no-push", action="store_true", help="claim/done/feature/assign: don't push the team file to main")
+    s.add_argument("--force", action="store_true", help="team claim: claim even if it looks like a teammate's work")
     s.add_argument("--hours", type=int, default=24)
     s.add_argument("--me", help="your name in the team plan (or WREN_ME / config team.me)")
     s.add_argument("--to", help="comma list of names or roles (frontend,backend,ml,…)")

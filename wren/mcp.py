@@ -66,6 +66,18 @@ TOOLS = [
     {"name": "team_feature",
      "description": "TEAM MODE. You need something from another teammate's module (new endpoint, field, rename). Records an additive contract change and gives the owners concrete tasks via the team feed — instead of editing their files.",
      "inputSchema": {"type": "object", "properties": {"description": {"type": "string"}, "me": {"type": "string"}}, "required": ["description"]}},
+    {"name": "team_prompt",
+     "description": "TEAM MODE. Your full brief for the teammate you work for: their next (or given) task, folders you may edit, the contract, and what teammates are doing right now so you don't duplicate it.",
+     "inputSchema": {"type": "object", "properties": {"me": {"type": "string"}, "task_id": {"type": "string"}}}},
+    {"name": "team_board",
+     "description": "TEAM MODE. Who is doing what right now, idle teammates, overdue unclaimed tasks and hackathon must-haves.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "team_claim",
+     "description": "TEAM MODE. Call BEFORE starting work: claims a task id or a short description. Fails if a teammate already claimed the same or similar work.",
+     "inputSchema": {"type": "object", "properties": {"what": {"type": "string"}, "me": {"type": "string"}}, "required": ["what"]}},
+    {"name": "team_done",
+     "description": "TEAM MODE. Mark a task done for the teammate you work for (after team_check is clean).",
+     "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}, "me": {"type": "string"}}, "required": ["task_id"]}},
     {"name": "team_announce",
      "description": "TEAM MODE. Tell teammates about a change you made (to a name, a role like backend, or 'team').",
      "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}, "to": {"type": "string"}, "me": {"type": "string"}}, "required": ["message"]}},
@@ -166,10 +178,33 @@ class Server:
         return f"Contract v{r['version']}: " + "; ".join(r["change"]) + "\n" + "\n".join(f"- {w}: {t}" for w, t in r["actions"]) \
             + "\nCommit and push .wren-team/ so teammates get it."
 
+    def _me(self, me):
+        return me or os.environ.get("WREN_ME") or self.cfg.get("team", {}).get("me") or ""
+
+    def team_prompt(self, me="", task_id=""):
+        from wren import team
+        return team.prompt(self._me(me), task_id, self._root())
+
+    def team_board(self):
+        from wren import team
+        return team.board(self._root())
+
+    def team_claim(self, what, me=""):
+        from wren import team
+        r = team.claim(self._me(me), what, self._root())
+        if not r["ok"]:
+            return "NOT claimed — someone is already on this:\n" + "\n".join(f"- {c}" for c in r["conflicts"]) + \
+                "\nPick another task (team_board) or ask the teammate."
+        return f"Claimed {r['task'] or r['what'][:80]}. Commit .wren-team/status/ with your next push."
+
+    def team_done(self, task_id, me=""):
+        from wren import team
+        return "Marked done." if team.done(self._me(me), task_id, self._root()) else f"No task {task_id} for this teammate."
+
     def team_announce(self, message, to="team", me=""):
         from wren import team
         e = team.announce(message, [x.strip() for x in (to or "team").split(",")], me or self.cfg.get("team", {}).get("me"), self._root())
-        return f"Told {', '.join(e['to'])}. Commit and push .wren-team/feed.md."
+        return f"Told {', '.join(e['to'])}. Commit and push .wren-team/feed/."
 
     # ---- JSON-RPC ----
     def handle(self, msg: dict) -> dict | None:

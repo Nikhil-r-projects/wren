@@ -57,6 +57,20 @@ SCENARIOS = [
      "Pin runtime versions in the repo; CI uses the same."),
     ("S30", "hackathon", "Pitch person demos a flow the code doesn't support", "pitch tasks follow the API flow",
      "Demo script is written from the endpoint list; feature freeze applies to the script too."),
+    ("S31", "both", "Two teammates start the same work without knowing (both write the checkpoint logic)",
+     "cmd: wren team claim (also the team_claim MCP tool)", "Claim is pushed to main at once; a second claim on the same or "
+     "similar work is refused and names who is on it."),
+    ("S32", "both", "Four people run feature/done/announce in the same hour and every pull conflicts in plan.json",
+     "design: one file per change, message and status", "Nothing shared is rewritten; generated views use a merge driver "
+     "and are rebuilt by `wren team sync`."),
+    ("S33", "both", "The lead wants to hand out work and see who is idle", "cmd: wren team assign / wren team board",
+     "Assigned work lands in that person's tasks and prompt; the board shows doing-now, idle, overdue and must-haves."),
+    ("S34", "both", "Each person's AI agent needs a different, up-to-date brief", "cmd: wren team prompt (team_prompt MCP)",
+     "One prompt per person: their task, their folders, the contract, and what teammates are doing right now."),
+    ("S35", "hackathon", "A rule that qualifies the entry (quality gate, 6h log, video) has no owner",
+     "wren team init --must", "Every must-have gets one owner and a task; the board tracks it to done."),
+    ("S36", "hackathon", "The machine running the agents overnight has no wren installed and the pre-push hook blocks it",
+     "hook design", "The hook skips cleanly when wren is missing or WREN_SKIP_HOOK is set."),
 ]
 
 
