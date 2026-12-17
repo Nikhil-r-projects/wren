@@ -213,9 +213,16 @@ def changes(r: Path, plan_id: str = "") -> list[dict]:
         if plan_id and ch.get("plan") != plan_id:
             continue  # belongs to an earlier plan that `wren team init` replaced (or predates plan ids)
         ops = ch.get("ops", {})
+        for k in ("add_endpoints", "add_fields", "rename"):
+            if k in ops and not isinstance(ops[k], list):
+                _skipped(f, k)  # wrong shape: say which file instead of quietly treating it as empty
+        if "actions" in ch and not isinstance(ch["actions"], list):
+            _skipped(f, "actions")
         ch["ops"] = {
             "add_endpoints": _keep(f, "endpoint", _list(ops.get("add_endpoints")), lambda x: isinstance(x, dict)
-                                   and _is_str(x.get("id"), x.get("method"), x.get("path"))),
+                                   and _is_str(x.get("id"), x.get("method"), x.get("path"), x.get("owner"))
+                                   and isinstance(x.get("consumers"), list) and all(_is_str(c) for c in x["consumers"])
+                                   and isinstance(x.get("request", {}), dict)),
             "add_fields": _keep(f, "field", _list(ops.get("add_fields")), lambda x: isinstance(x, dict)
                                 and _is_str(x.get("name"), x.get("type"))),
             # [old, new] or [old, new, endpoint id]; the id keeps a reused path from catching the wrong endpoint
@@ -253,7 +260,8 @@ def status_of(r: Path, name: str, plan_id: str = "", main_only: bool = False) ->
             best, best_f = d, f
     d = best or {}
     st = {"done": [x for x in _list(d.get("done")) if isinstance(x, str)],
-          "claims": _keep(best_f, "claim", _list(d.get("claims")), lambda c: isinstance(c, dict)
+          "claims": (_skipped(best_f, "claims") or []) if best and "claims" in d and not isinstance(d["claims"], list) else
+          _keep(best_f, "claim", _list(d.get("claims")), lambda c: isinstance(c, dict)
                           and isinstance(c.get("what"), str) and isinstance(c.get("task", ""), str)
                           and isinstance(c.get("owner", ""), str) and isinstance(c.get("t", ""), str)) if best else [],
           "rev": _order(d)[0],

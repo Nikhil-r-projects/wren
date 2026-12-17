@@ -1320,11 +1320,20 @@ class TeamTogether(unittest.TestCase):
         (self.lead / ".wren-team/status/ravi.json").write_text(json.dumps({"plan": pid, "claims": [{}]}), encoding="utf-8")
         (self.lead / ".wren-team/changes/y.json").write_text(
             json.dumps({"id": "bad", "plan": pid, "ops": {"rename": [[None, "/api/new"]],
-                                                          "add_endpoints": [{"method": "GET", "path": "/api/x"}],
+                                                          "add_endpoints": [{"method": "GET", "path": "/api/x"},
+                                                                            {"id": "y", "method": "GET", "path": "/api/y"}],
                                                           "add_fields": [{"name": "colour"}]}}), encoding="utf-8")
         self.assertIn("Ravi", team.board(self.lead))
         self.assertIn("/api/jobs", [e["path"] for e in team.load(self.lead)["endpoints"]])
         team.write_files(team.load(self.lead), self.lead)                              # views render too
+        (self.lead / ".wren-team/changes/w.json").write_text(
+            json.dumps({"id": "w", "plan": pid, "ops": {"rename": "bad"}}), encoding="utf-8")
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            team.sync("Ravi", self.lead, pull=False)                                   # sync renders views: no KeyError
+        self.assertIn("w.json", err.getvalue())                                        # bad shape is named
 
     def test_rename_onto_a_taken_path_is_reported(self):
         self.assertIn("already exists", team.feature("rename /api/jobs to /api/runs", sender="Asha", path=self.lead)["change"][0])
