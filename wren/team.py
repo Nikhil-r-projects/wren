@@ -313,8 +313,9 @@ class _Locked:
 
 def _restore_parked_status(r: Path, name: str) -> None:
     rel = f"{TEAM_DIR}/status/{snake(name)}.json"
-    if (_parking(r) / rel).exists():
-        _unpark(r, [rel])  # the newer copy (by rev) stays in place; the other is kept under .wren/team-kept/
+    if (_parking(r) / rel).exists() and _unpark(r, [rel]):  # newer copy (by rev) stays; the other goes to team-kept/
+        raise ValueError(f"couldn't restore your parked status ({_parking(r) / rel}) — nothing was changed. Free up "
+                         "disk space or fix permissions under .wren/, then try again")
 
 
 def update_status(r: Path, name: str, change) -> dict:
@@ -1387,12 +1388,15 @@ def _parking(r: Path) -> Path:
     return private_dir(r) / "team-parked"   # git-ignored, on disk: survives a killed sync
 
 
-def _park_untracked(r: Path) -> list[str]:
+def _park_untracked(r: Path) -> list[str] | None:
     """Team files you published to main but haven't committed here would make `git pull` refuse to run
     ("untracked working tree files would be overwritten"). Move them aside on disk; put them back after the pull.
     If an earlier sync was killed mid-pull, its parked files are put back first, so nothing is ever lost."""
-    _unpark(r, None)
+    if _unpark(r, None):
+        return None  # an earlier parked copy couldn't be restored: parking again could overwrite it
     out = git("ls-files", "--others", "--exclude-standard", "--", *(f"{TEAM_DIR}/{s}" for s in COORD), cwd=r)
+    if any((_parking(r) / rel).exists() for rel in out.splitlines()):
+        return None  # never overwrite a parked copy
     parked = []
     for rel in out.splitlines():
         f, dst = r / rel, _parking(r) / rel
@@ -1415,15 +1419,16 @@ def _set_aside(r: Path, rel: str, data: bytes) -> Path:
     return dst
 
 
-def _unpark(r: Path, parked: list[str] | None) -> None:
+def _unpark(r: Path, parked: list[str] | None) -> list[str]:
     """Move parked files back. parked=None recovers whatever an earlier, killed sync left in the parking area.
     When the checkout has a different copy again, nothing is lost: a status file keeps the newer copy in place,
     other team files keep yours after this run's own pull (the checkout keeps its copy when recovering), and the
-    other copy is set aside under .wren/team-kept/ where no later sync touches it."""
+    other copy is set aside under .wren/team-kept/ where no later sync touches it. Returns what is still parked."""
     base = _parking(r)
     recover = parked is None
     if recover:
         parked = [f.relative_to(base).as_posix() for f in base.rglob("*") if f.is_file()] if base.exists() else []
+    left = []
     for rel in parked:
         src, f = base / rel, r / rel
         if not src.exists():
@@ -1450,7 +1455,8 @@ def _unpark(r: Path, parked: list[str] | None) -> None:
             f.parent.mkdir(parents=True, exist_ok=True)
             os.replace(src, f)
         except OSError:
-            continue  # stays parked; the next sync tries again
+            left.append(rel)  # stays parked; the next sync tries again
+    return left
 
 
 def _staged(r: Path) -> dict[str, tuple]:
@@ -1495,6 +1501,9 @@ def _pull(r: Path) -> str:
     if not git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}", cwd=r):
         return ""  # a branch with no upstream: nothing to pull; main's team files still arrive via the snapshot
     parked = _park_untracked(r)
+    if parked is None:
+        return (f"nothing was pulled — files an earlier sync parked under {_parking(r)} couldn't be restored. Free up "
+                "disk space or fix permissions under .wren/, then sync again")
     try:
         try:
             staged = _staged(r)
@@ -1807,11 +1816,8 @@ def claim_and_share(me: str, what: str, path=None, force: bool = False, push: bo
     if not res["ok"] or not push:
         return res
     name = res["me"]
-
-    def check(parent, payload):
-        return _claim_check(r, parent, payload, ours=(res["task"], res["owner"], res["what"]), force=force)
-
-    problem = publish([status_path(r, name)], f"{name} started {res['task'] or res['what'][:50]}", r, check=check)
+    problem = publish([status_path(r, name)], f"{name} started {res['task'] or res['what'][:50]}", r,
+                      claim=(res["task"], res["owner"], res["what"]), force=force)
     if problem.startswith("CONFLICT: "):  # a teammate got there first: take our claim back
         update_status(r, name, lambda st: st.update(claims=[c for c in st["claims"] if not (
             c.get("task") == res["task"] and c.get("what") == res["what"])]))
@@ -2043,7 +2049,8 @@ def _publish_guard(r: Path, parent: str, payload: dict[str, bytes]) -> str:
     return ""
 
 
-def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=None) -> str:
+def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=None, claim: tuple | None = None,
+            force: bool = False) -> str:
     """Put coordination files (your status, a feed message, a change request) straight onto origin/<branch> as one
     tiny commit, whatever branch you're on. They are files only you write, so this never conflicts, and teammates see
     your claim on their next sync instead of when your feature branch merges hours later.
@@ -2091,7 +2098,8 @@ def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=
             if not parent:
                 return f"origin has no {branch} branch yet — push it once, then retry"
             problem = _publish_guard(r, parent, payload) or (check(parent, payload) if check else "") \
-                or _claim_check(r, parent, payload)  # every status publication, not only `claim`
+                or _claim_check(r, parent, payload, ours=claim, force=force)  # every status publication; force
+            # covers only the claim being made (`claim`), never other unshared claims in the same file
             if problem:
                 return problem
             if run("read-tree", parent, use_index=True).returncode != 0:

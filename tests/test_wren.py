@@ -1695,6 +1695,27 @@ class TeamTogether(unittest.TestCase):
         ch.write_text(json.dumps({"id": "stale", "plan": pid, "ops": {}}), encoding="utf-8")
         self.assertEqual(team.publish([ch], "current change", self.a), "")             # current-plan record goes out
 
+    def test_round12_forced_claim_publishes_and_failed_recovery_stops(self):
+        from unittest import mock
+        self.assertTrue(team.claim_and_share("Meera", "checkpoint resume", self.b)["shared"])
+        res = team.claim_and_share("Ravi", "checkpoint resume", self.a, force=True)
+        self.assertTrue(res["shared"], res["problem"])                                 # force covers this claim
+        pid = team.load(self.a)["plan_id"]
+        st = team.status_path(self.a, "Ravi")
+        rel = st.relative_to(self.a).as_posix()
+        self.g("rm", "-q", "--cached", "--ignore-unmatch", rel, cwd=self.a)
+        parked = team._parking(self.a) / rel
+        parked.parent.mkdir(parents=True, exist_ok=True)
+        parked.write_text(json.dumps({"plan": pid, "rev": 50, "claims": [], "done": ["re-1"]}), encoding="utf-8")
+        st.write_text(json.dumps({"plan": pid, "rev": 60, "claims": [], "done": ["re-2"]}), encoding="utf-8")
+        before = (parked.read_bytes(), st.read_bytes())
+        with mock.patch.object(team, "_set_aside", side_effect=OSError("disk full")):
+            self.assertIn("nothing was pulled", team._pull(self.a))                    # pull refuses to re-park
+            self.assertEqual((parked.read_bytes(), st.read_bytes()), before)           # both copies intact
+            with self.assertRaises(ValueError):
+                team.done("Ravi", "re-3", self.a)                                      # update refuses to build past it
+            self.assertEqual((parked.read_bytes(), st.read_bytes()), before)
+
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")
