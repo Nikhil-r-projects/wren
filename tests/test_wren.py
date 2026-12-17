@@ -1319,9 +1319,12 @@ class TeamTogether(unittest.TestCase):
         pid = team.load(self.lead)["plan_id"]
         (self.lead / ".wren-team/status/ravi.json").write_text(json.dumps({"plan": pid, "claims": [{}]}), encoding="utf-8")
         (self.lead / ".wren-team/changes/y.json").write_text(
-            json.dumps({"id": "bad", "plan": pid, "ops": {"rename": [[None, "/api/new"]]}}), encoding="utf-8")
+            json.dumps({"id": "bad", "plan": pid, "ops": {"rename": [[None, "/api/new"]],
+                                                          "add_endpoints": [{"method": "GET", "path": "/api/x"}],
+                                                          "add_fields": [{"name": "colour"}]}}), encoding="utf-8")
         self.assertIn("Ravi", team.board(self.lead))
         self.assertIn("/api/jobs", [e["path"] for e in team.load(self.lead)["endpoints"]])
+        team.write_files(team.load(self.lead), self.lead)                              # views render too
 
     def test_rename_onto_a_taken_path_is_reported(self):
         self.assertIn("already exists", team.feature("rename /api/jobs to /api/runs", sender="Asha", path=self.lead)["change"][0])
@@ -1382,6 +1385,26 @@ class TeamTogether(unittest.TestCase):
         self.assertEqual(team.sync("Ravi", self.b)["problem"], "")
         self.assertEqual(sorted(self.g("diff", "--cached", "--name-only", cwd=self.b).stdout.split()),
                          ["notes.txt", "src.txt"])                                                 # still staged
+
+    def test_reused_path_renames_replay_in_any_order(self):
+        pid = team.load(self.lead)["plan_id"]
+        d = self.lead / ".wren-team/changes"
+        d.mkdir(parents=True, exist_ok=True)
+        ids = {e["path"]: e["id"] for e in team.load(self.lead)["endpoints"]}
+        jobs, runs = ids["/api/jobs"], ids["/api/runs"]
+        steps = [["/api/runs", "/api/cases", runs], ["/api/jobs", "/api/runs", jobs], ["/api/runs", "/api/alerts", jobs]]
+        for i, rn in enumerate(steps):           # file names sort in the reverse of the order they were made
+            (d / f"{9 - i}.json").write_text(json.dumps({"id": str(i), "plan": pid, "ops": {"rename": [rn]}}), encoding="utf-8")
+        got = {e["id"]: e["path"] for e in team.load(self.lead)["endpoints"]}
+        self.assertEqual((got[runs], got[jobs]), ("/api/cases", "/api/alerts"))
+
+    def test_local_status_edit_wins_a_timestamp_tie(self):
+        team.claim("Ravi", "re-1", self.b)                                 # local edit, rev bumped past main's copy
+        st = json.loads((self.b / ".wren-team/status/ravi.json").read_text(encoding="utf-8"))
+        snap = team.snapshot_dir(self.b) / ".wren-team/status/ravi.json"
+        snap.parent.mkdir(parents=True, exist_ok=True)
+        snap.write_text(json.dumps({**st, "rev": st["rev"] - 1, "claims": []}), encoding="utf-8")   # same seen, older
+        self.assertEqual(len(team.status_of(self.b, "Ravi", st["plan"])["claims"]), 1)
 
     def test_claim_refresh_keeps_unread_messages(self):
         team.assign("Ravi", "look at the flaky test list", sender="Perry", path=self.lead)

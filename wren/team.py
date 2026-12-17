@@ -183,11 +183,24 @@ def _list(x) -> list:
 _warned: set = set()
 
 
-def _skipped(f: Path) -> None:
-    """Say once which hand-broken team file is being ignored, so nobody wonders where their change went."""
-    if str(f) not in _warned:
-        _warned.add(str(f))
-        print(f"wren: skipping unreadable team file {f.name} ({f.parent.name}/) — fix or delete it", file=sys.stderr)
+def _skipped(f: Path, part: str = "") -> None:
+    """Say once which hand-broken team file (or part of one) is being ignored, so nobody wonders where it went."""
+    key = f"{f}|{part}"
+    if key not in _warned:
+        _warned.add(key)
+        what = f"broken {part} in" if part else "unreadable"
+        print(f"wren: skipping {what} team file {f.name} ({f.parent.name}/) — fix or delete it", file=sys.stderr)
+
+
+def _keep(f: Path, part: str, items: list, ok) -> list:
+    good = [x for x in items if ok(x)]
+    if len(good) != len(items):
+        _skipped(f, part)
+    return good
+
+
+def _is_str(*xs) -> bool:
+    return all(isinstance(x, str) and x for x in xs)
 
 
 def changes(r: Path, plan_id: str = "") -> list[dict]:
@@ -200,13 +213,16 @@ def changes(r: Path, plan_id: str = "") -> list[dict]:
         if plan_id and ch.get("plan") != plan_id:
             continue  # belongs to an earlier plan that `wren team init` replaced (or predates plan ids)
         ops = ch.get("ops", {})
-        ch["ops"] = {"add_endpoints": [x for x in _list(ops.get("add_endpoints")) if isinstance(x, dict)
-                                       and isinstance(x.get("method"), str) and isinstance(x.get("path"), str)],
-                     "add_fields": [x for x in _list(ops.get("add_fields")) if isinstance(x, dict) and isinstance(x.get("name"), str)],
-                     "rename": [x for x in _list(ops.get("rename")) if isinstance(x, list) and len(x) == 2
-                                and all(isinstance(y, str) and y for y in x)]}
-        ch["actions"] = [a for a in _list(ch.get("actions")) if isinstance(a, list) and len(a) == 2
-                         and all(isinstance(y, str) for y in a)]
+        ch["ops"] = {
+            "add_endpoints": _keep(f, "endpoint", _list(ops.get("add_endpoints")), lambda x: isinstance(x, dict)
+                                   and _is_str(x.get("id"), x.get("method"), x.get("path"))),
+            "add_fields": _keep(f, "field", _list(ops.get("add_fields")), lambda x: isinstance(x, dict)
+                                and _is_str(x.get("name"), x.get("type"))),
+            # [old, new] or [old, new, endpoint id]; the id keeps a reused path from catching the wrong endpoint
+            "rename": _keep(f, "rename", _list(ops.get("rename")), lambda x: isinstance(x, list) and len(x) in (2, 3)
+                            and _is_str(*x))}
+        ch["actions"] = _keep(f, "action", _list(ch.get("actions")), lambda a: isinstance(a, list) and len(a) == 2
+                              and all(isinstance(y, str) for y in a))
         out.append(ch)
     return out
 
@@ -217,22 +233,30 @@ def status_path(r: Path, name: str) -> Path:
     return r / TEAM_DIR / "status" / f"{m['handle'] if m else snake(name)}.json"
 
 
+def _order(d: dict) -> tuple:
+    """Which copy of a status file is newer: its edit counter first (bumped past every copy seen when saving),
+    then its timestamp for files written before the counter existed."""
+    rev = d.get("rev", 0)
+    return (rev if isinstance(rev, int) and not isinstance(rev, bool) else 0, str(d.get("seen", "")))
+
+
 def status_of(r: Path, name: str, plan_id: str = "", main_only: bool = False) -> dict:
     """The newer of the checkout's copy and main's copy (main wins a tie). main_only: main's copy alone."""
     fname = f"{snake(name)}.json"
-    best = None
+    best, best_f = None, None
     places = [snapshot_dir(r) / TEAM_DIR / "status" / fname] + ([] if main_only else [r / TEAM_DIR / "status" / fname])
     for f in places:
         d = _read_obj(f) if f.exists() else None
         if d is None and f.exists():
             _skipped(f)
-        if d and (best is None or str(d.get("seen", "")) > str(best.get("seen", ""))):
-            best = d
+        if d and (best is None or _order(d) > _order(best)):  # a tie goes to main (listed first)
+            best, best_f = d, f
     d = best or {}
     st = {"done": [x for x in _list(d.get("done")) if isinstance(x, str)],
-          "claims": [c for c in _list(d.get("claims")) if isinstance(c, dict) and isinstance(c.get("what"), str)
-                     and isinstance(c.get("task", ""), str) and isinstance(c.get("owner", ""), str)
-                     and isinstance(c.get("t", ""), str)],
+          "claims": _keep(best_f, "claim", _list(d.get("claims")), lambda c: isinstance(c, dict)
+                          and isinstance(c.get("what"), str) and isinstance(c.get("task", ""), str)
+                          and isinstance(c.get("owner", ""), str) and isinstance(c.get("t", ""), str)) if best else [],
+          "rev": _order(d)[0],
           "agent": d.get("agent", "") if isinstance(d.get("agent", ""), str) else "", "seen": str(d.get("seen", "")),
           "plan": d.get("plan", "")}
     if plan_id and st["plan"] != plan_id:  # records from a plan that was replaced, or from before plan ids
@@ -243,8 +267,10 @@ def status_of(r: Path, name: str, plan_id: str = "", main_only: bool = False) ->
 def save_status(r: Path, name: str, st: dict) -> Path:
     f = r / TEAM_DIR / "status" / f"{snake(name)}.json"
     f.parent.mkdir(parents=True, exist_ok=True)
-    st = {k: v for k, v in st.items() if k != "seen"}
+    st = {k: v for k, v in st.items() if k not in ("seen", "rev")}
     st["plan"] = (load(r, raw=True) or {}).get("plan_id", "")
+    revs = [_order(_read_obj(x) or {})[0] for x in (f, snapshot_dir(r) / TEAM_DIR / "status" / f.name) if x.exists()]
+    st["rev"] = max(revs, default=0) + 1  # newer than every copy this edit was based on
     t = time.time()
     st["seen"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"
     return write_atomic(f, json.dumps(st, indent=2))
@@ -258,14 +284,15 @@ def effective(base: dict, r: Path) -> dict:
     pending: list[list] = []
     for ch in chs:
         ops = ch.get("ops", {})
-        pending += [x for x in ops.get("rename", []) if len(x) == 2]
+        pending += list(ops.get("rename", []))
         progress = True
         while pending and progress:  # a rename of a path an earlier rename creates waits for that rename
             progress = False
             for rn in list(pending):
                 if any(norm_path(e["path"]) == norm_path(rn[1]) for e in plan["endpoints"]):
                     continue  # target taken (maybe by a rename still waiting): never merge two endpoints into one path
-                hit = [e for e in plan["endpoints"] if norm_path(e["path"]) == norm_path(rn[0])]
+                hit = [e for e in plan["endpoints"] if norm_path(e["path"]) == norm_path(rn[0])
+                       and (len(rn) < 3 or e["id"] in rn[2].split(","))]
                 for e in hit:
                     e["path"] = rn[1]
                 if hit:
@@ -276,7 +303,7 @@ def effective(base: dict, r: Path) -> dict:
                               and {"method", "path"} <= set(e)]
         names = {f["name"] for f in plan["entity"]["fields"]}
         plan["entity"]["fields"] += [f for f in ops.get("add_fields", []) if isinstance(f, dict) and f.get("name") not in names]
-    plan["unapplied_renames"] = [f"{a} → {b}" for a, b in pending]
+    plan["unapplied_renames"] = [f"{rn[0]} → {rn[1]}" for rn in pending]
     plan["version"] = base.get("version", 1) + len(chs)
     tasks = make_tasks(plan, STACKS.get(plan["stack"], STACKS["react-fastapi"]))
     done_ids: dict[str, set] = {}
@@ -1150,7 +1177,8 @@ def feature(desc: str, sender: str | None = None, path=None) -> dict:
         if any(norm_path(e["path"]) == norm_path(new) for e in plan["endpoints"]):
             change.append(f"`{new}` already exists in the contract — nothing renamed (pick a free path)")
         elif any(norm_path(e["path"]) == norm_path(old) for e in plan["endpoints"]):
-            ops["rename"].append([old, new])
+            ids = ",".join(e["id"] for e in plan["endpoints"] if norm_path(e["path"]) == norm_path(old))
+            ops["rename"].append([old, new, ids])
             change.append(f"renamed `{old}` → `{new}` (breaking: keep the old path as an alias for 2h)")
         else:
             change.append(f"no endpoint `{old}` in the contract — nothing renamed")
