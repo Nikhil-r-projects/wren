@@ -1577,7 +1577,14 @@ def blob_at(r: Path, sha: str, rel: str) -> bytes | None:
 def status_at(r: Path, sha: str, name: str, plan_id: str = "") -> dict | None:
     """A teammate's status exactly as in commit sha (no checkout, no cache). {} if they have none; None if unreadable."""
     rel = f"{TEAM_DIR}/status/{snake(name)}.json"
-    if not git("ls-tree", "--name-only", sha, "--", rel, cwd=r):
+    try:
+        ls = subprocess.run(["git", "ls-tree", "--name-only", sha, "--", rel], cwd=r, capture_output=True, text=True,
+                            timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if ls.returncode != 0:
+        return None  # couldn't read the commit: unknown, never "no claims"
+    if not ls.stdout.strip():
         return {"claims": [], "done": []}
     data = blob_at(r, sha, rel)
     if data is None:

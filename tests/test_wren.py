@@ -1640,6 +1640,12 @@ class TeamTogether(unittest.TestCase):
         self.assertTrue(any(f.read_text(encoding="utf-8") == "old" for f in kept.rglob("n.md.*")))  # not overwritten
         self.assertIn("team-kept", err.getvalue())
 
+    def test_status_at_tells_unreadable_from_absent(self):
+        self.g("fetch", "-q", "origin", "main", cwd=self.a)
+        head = subprocess.run(["git", "rev-parse", "origin/main"], cwd=self.a, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(team.status_at(self.a, head, "Nobody")["claims"], [])                 # absent: empty, valid
+        self.assertIsNone(team.status_at(self.a, "0" * 40, "Ravi"))                             # listing failed: unknown
+
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")
