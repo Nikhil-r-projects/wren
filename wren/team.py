@@ -218,6 +218,10 @@ def changes(r: Path, plan_id: str = "") -> list[dict]:
                 _skipped(f, k)  # wrong shape: say which file instead of quietly treating it as empty
         if "actions" in ch and not isinstance(ch["actions"], list):
             _skipped(f, "actions")
+        for k in ("task_id", "due", "from", "kind"):  # used as text (task ids, file names, labels)
+            if k in ch and not isinstance(ch[k], str):
+                _skipped(f, k)
+                ch.pop(k)
         ch["ops"] = {
             "add_endpoints": _keep(f, "endpoint", _list(ops.get("add_endpoints")), lambda x: isinstance(x, dict)
                                    and _is_str(x.get("id"), x.get("method"), x.get("path"), x.get("owner"))
@@ -262,7 +266,8 @@ def status_of(r: Path, name: str, plan_id: str = "", main_only: bool = False) ->
         if d and (best is None or _order(d) > _order(best)):  # a tie goes to main (listed first)
             best, best_f = d, f
     d = best or {}
-    st = {"done": [x for x in _list(d.get("done")) if isinstance(x, str)],
+    st = {"done": (_skipped(best_f, "done") or []) if best and "done" in d and not isinstance(d["done"], list) else
+          _keep(best_f, "done", _list(d.get("done")), lambda x: isinstance(x, str) and x) if best else [],
           "claims": (_skipped(best_f, "claims") or []) if best and "claims" in d and not isinstance(d["claims"], list) else
           _keep(best_f, "claim", _list(d.get("claims")), lambda c: isinstance(c, dict)
                           and isinstance(c.get("what"), str) and isinstance(c.get("task", ""), str)

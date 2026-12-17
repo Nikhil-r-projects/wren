@@ -205,7 +205,7 @@ tests/           python -m unittest discover tests
 ```
 
 ## Honest status (v0.4)
-- ✅ 108 Python tests + extension/pet smoke tests. Deep research, decide and team mode are tested against a fake internet
+- ✅ 109 Python tests + extension/pet smoke tests. Deep research, decide and team mode are tested against a fake internet
   covering every API, and team mode against a real git repo with planted integration breaks.
 - ⚠️ From the build sandbox only GitHub was reachable live; the other APIs were checked against their 2026 docs and live
   calls made from a browser. Semantic Scholar's anonymous pool often returns 429 — Wren skips it after one failure.

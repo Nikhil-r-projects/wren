@@ -366,14 +366,18 @@ def cmd_team(a):
 def _cmd_team(a):
     from wren import team, team_scenarios
 
-    def share(paths, msg):  # coordination files go straight to main so teammates see them on their next sync
+    def share(paths, msg, later=False):  # coordination files go straight to main so teammates see them on their next sync
         if a.no_push:
             print(DIM("   Not pushed (--no-push): commit and push .wren-team/ yourself."))
-            return
+            return ""
         problem = team.publish(paths, msg, a.project)
         if problem:  # saved here, but teammates can't see it: say so and fail, so scripts notice
-            raise SystemExit(f"   ⚠ Saved on this machine; {_share_state(problem)}: {problem}")
+            fail = f"   ⚠ Saved on this machine; {_share_state(problem)}: {problem}"
+            if later:  # the caller has more to do first (e.g. update Scaffold), then exits with this
+                return fail
+            raise SystemExit(fail)
         print(DIM("   Shared with the team (pushed to main)."))
+        return ""
 
     def status_file(name):
         return team.status_path(team.root(a.project), name)
@@ -406,7 +410,7 @@ def _cmd_team(a):
         print(f"{OK} Contract v{r['version']}: " + "; ".join(r["change"]))
         for who, what in r["actions"]:
             print(f"   → {ACC(who)}: {what}")
-        share(r["files"], f"feature from {me or 'someone'}")
+        fail = share(r["files"], f"feature from {me or 'someone'}", later=True)
         from wren import scaffold_link as sl
         r = team.root(a.project)
         if sl.read_binding(r):  # connected to a Scaffold engine: their agents see it immediately too
@@ -415,6 +419,8 @@ def _cmd_team(a):
                 print(f"   {OK} Scaffold updated live ({out['contracts_created']} contract(s), {out['tasks_created']} task(s))")
             except sl.ScaffoldError as e:
                 print(f"   {DIM('Scaffold not updated: ' + str(e))}")
+        if fail:  # git sharing failed: still exit nonzero, after Scaffold had its chance
+            raise SystemExit(fail)
     elif a.action == "announce":
         e = team.announce(" ".join(a.text), a.to.split(",") if a.to else None, me or None, a.project)
         print(f"{OK} Told {', '.join(e['to'])}.")

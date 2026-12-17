@@ -1487,6 +1487,52 @@ class TeamTogether(unittest.TestCase):
         self.g("checkout", "-q", "-b", "topic", cwd=c)                                # no upstream: only the fetch can fail
         self.assertIn("couldn't fetch", team.sync("Perry", c)["problem"])             # offline is reported
 
+    def test_round6_text_fields_numeric_me_and_scaffold_after_failed_share(self):
+        from unittest import mock
+        import io
+        from contextlib import redirect_stderr
+        from wren import cli, scaffold_link as sl
+        pid = team.load(self.lead)["plan_id"]
+        d = self.lead / ".wren-team/changes"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "9.json").write_text(json.dumps({"id": "x", "plan": pid, "kind": "assign", "task_id": ["bad"],
+                                              "due": 5, "actions": [["Ravi", "wire the alerts"]]}), encoding="utf-8")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            plan = team.load(self.lead)                                                # no TypeError
+        self.assertIn("wire the alerts", [t["do"] for t in plan["tasks"]["Ravi"]])
+        self.assertIn("broken task_id in", err.getvalue())                            # named, not silent
+        st = self.lead / ".wren-team/status/ravi.json"
+        st.parent.mkdir(parents=True, exist_ok=True)
+        st.write_text(json.dumps({"plan": pid, "rev": 3, "done": "re-1"}), encoding="utf-8")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(team.status_of(self.lead, "Ravi", pid)["done"], [])
+        self.assertIn("broken done in", err.getvalue())
+        st.write_text(json.dumps({"plan": pid, "rev": 4, "done": ["re-1", 7, ""]}), encoding="utf-8")
+        team._warned.clear()                                                           # warnings are once per run
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(team.status_of(self.lead, "Ravi", pid)["done"], ["re-1"])
+        self.assertIn("ravi.json", err.getvalue())
+        b = Brain(self.lead)
+        with mock.patch.dict(os.environ, {"WREN_ME": ""}), \
+                mock.patch("wren.config.load", return_value={"team": {"me": 0}}):
+            self.assertTrue(b.remember("x").name.endswith("-0.md"))                      # numeric name kept
+        with mock.patch.dict(os.environ, {"WREN_ME": ""}), \
+                mock.patch("wren.config.load", return_value={"team": {"me": ["x"]}}):
+            self.assertNotIn("-", b.remember("x").name[len("2026-12-17"):].replace(".md", ""))  # anonymous
+        pushed = []
+        with mock.patch.object(team, "publish", return_value="git push failed"), \
+                mock.patch.object(sl, "read_binding", return_value={"project": "p"}), \
+                mock.patch.object(sl.Client, "from_root", return_value=None), \
+                mock.patch.object(sl, "push", side_effect=lambda *a: pushed.append(1) or
+                                  {"contracts_created": 1, "tasks_created": 1}):
+            with self.assertRaises(SystemExit) as e:
+                cli.main(["-C", str(self.lead), "team", "feature", "add", "a", "notes", "field", "--me", "Perry"])
+        self.assertEqual(pushed, [1])                                                  # Scaffold still updated
+        self.assertIn("NOT shared", str(e.exception.code))                            # and the failure still exits
+
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")
