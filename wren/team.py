@@ -20,6 +20,7 @@ Everything is plain files in `.wren-team/` committed to the repo.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -397,11 +398,15 @@ def snake(s: str) -> str:
 EID = r"[a-z_][a-z0-9_]{0,80}"   # endpoint ids are also file names (mocks/<id>.json): no ../, bounded length
 
 
-def endpoint_id(s: str, default: str = "new_endpoint") -> str:
-    """An endpoint id that change files will accept when they are read back (see EID)."""
-    e = snake(s) or default
-    e = e if re.match(r"[a-z_]", e) else "ep_" + e
-    return e[:81].rstrip("_") or default
+def endpoint_id(s: str, default: str = "new_endpoint", tag: bool = False) -> str:
+    """An endpoint id that change files will accept when they are read back (see EID). When the name had to be
+    shortened or prefixed (or tag=True), a short hash of the full input keeps two different paths from sharing an id."""
+    base = snake(s) or default
+    e = base if re.match(r"[a-z_]", base) else "ep_" + base
+    if tag or e != base or len(e) > 81:
+        h = hashlib.sha1(s.encode("utf-8")).hexdigest()[:8]
+        e = f"{e[:72].rstrip('_')}_{h}"
+    return e
 
 
 def camel(s: str) -> str:
@@ -1262,8 +1267,12 @@ def feature(desc: str, sender: str | None = None, path=None) -> dict:
             change.append(f"no endpoint `{old}` in the contract — nothing renamed")
     elif newpath:
         p = newpath.group(1).rstrip(".,")
-        eid = endpoint_id(p.replace("/api/", "").replace("{id}", "").replace("/", "_"))
+        raw_id = p.replace("/api/", "").replace("{id}", "").replace("/", "_")
+        eid = endpoint_id(raw_id)
         meth = "POST" if re.search(r"\b(create|submit|send|upload|post|add)\b", desc, re.I) else "GET"
+        same = next((e for e in plan["endpoints"] if e["id"] == eid), None)
+        if same and same.get("path") != p:  # a different path whose name came out the same: give it its own id
+            eid = endpoint_id(raw_id, tag=True)
         if eid in have:
             change.append(f"`{eid}()` is already in the contract")
         else:
@@ -1387,15 +1396,37 @@ def _park_untracked(r: Path) -> list[str]:
 
 
 def _unpark(r: Path, parked: list[str] | None) -> None:
-    """Move parked files back (all of them when parked is None). They are your own files, so yours are the newest."""
+    """Move parked files back. parked=None recovers whatever an earlier, killed sync left in the parking area.
+    If the checkout has the file again: a status file keeps whichever copy is newer; other team files keep yours
+    after this run's own pull, but a leftover from a killed run never overwrites the checkout (it stays parked, and
+    you're told where)."""
     base = _parking(r)
-    if parked is None:
+    recover = parked is None
+    if recover:
         parked = [f.relative_to(base).as_posix() for f in base.rglob("*") if f.is_file()] if base.exists() else []
     for rel in parked:
         src, f = base / rel, r / rel
         if not src.exists():
             continue
         try:
+            if f.exists():
+                mine, here = src.read_bytes(), f.read_bytes()
+                if mine == here:
+                    src.unlink()
+                    continue
+                if rel.startswith(f"{TEAM_DIR}/status/"):
+                    try:
+                        o_here, o_mine = _order(json.loads(here)), _order(json.loads(mine))
+                        keep_here = o_here > o_mine or (recover and o_here == o_mine)
+                    except (ValueError, UnicodeDecodeError, AttributeError):
+                        keep_here = recover
+                    if keep_here:
+                        src.unlink()
+                        continue
+                elif recover:
+                    print(f"wren: an older copy of {rel} is kept at {src} — the checkout has a different one",
+                          file=sys.stderr)
+                    continue
             f.parent.mkdir(parents=True, exist_ok=True)
             os.replace(src, f)
         except OSError:
@@ -1553,6 +1584,7 @@ def status_at(r: Path, sha: str, name: str, plan_id: str = "") -> dict | None:
 def sync(me: str, path=None, pull: bool = True, branch: str = "main", mark_seen: bool = True) -> dict:
     r = root(path)
     ensure_merge_driver(r)
+    _unpark(r, None)  # files a killed sync left parked come back first, whatever kind of sync this is
     problem = ""
     if pull and (r / ".git").exists() and git("remote", cwd=r):
         problem = _pull(r)

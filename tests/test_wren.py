@@ -1579,6 +1579,36 @@ class TeamTogether(unittest.TestCase):
         team.sync("Ravi", self.a)                                                      # the next sync puts it back
         self.assertEqual(mine.read_text(encoding="utf-8"), "only copy")
 
+    def test_round9_distinct_paths_get_distinct_ids_and_parked_files_come_back_everywhere(self):
+        import io
+        from contextlib import redirect_stderr
+        long = "/api/" + "a" * 81
+        for p in (long + "/one", long + "/two", "/api/1", "/api/ep_1"):
+            team.feature("need " + p, "Perry", self.lead)
+        paths = {e["path"] for e in team.load(self.lead)["endpoints"]}
+        for p in (long + "/one", long + "/two", "/api/1", "/api/ep_1"):
+            self.assertIn(p, paths)                                                    # none dropped as "already there"
+        note = self.a / ".wren-team/feed/unshared-note.md"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text("only copy", encoding="utf-8")
+        team._park_untracked(self.a)                                                   # killed here
+        team.sync("Ravi", self.a, pull=False)                                          # --no-pull still restores it
+        self.assertEqual(note.read_text(encoding="utf-8"), "only copy")
+        team._park_untracked(self.a)                                                   # killed again
+        self.g("checkout", "-q", "-b", "no-upstream", cwd=self.a)
+        team.sync("Ravi", self.a)                                                      # branch without an upstream
+        self.assertTrue(any("only copy" in str(e) for e in team.feed_entries(self.a)))   # visible to the feed
+        self.assertEqual(note.read_text(encoding="utf-8"), "only copy")
+        st = team.status_path(self.a, "Ravi")                                          # newer write after a kill
+        st.parent.mkdir(parents=True, exist_ok=True)
+        st.write_text(json.dumps({"rev": 1, "claims": [], "done": []}), encoding="utf-8")
+        self.g("rm", "-q", "--cached", "--ignore-unmatch", str(st.relative_to(self.a)), cwd=self.a)
+        team._park_untracked(self.a)
+        st.write_text(json.dumps({"rev": 5, "claims": [], "done": [], "note": "newer"}), encoding="utf-8")
+        with redirect_stderr(io.StringIO()):
+            team.sync("Ravi", self.a, pull=False)
+        self.assertIn("newer", st.read_text(encoding="utf-8"))                         # parked rev 1 didn't win
+
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")
