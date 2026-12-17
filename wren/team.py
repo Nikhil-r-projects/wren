@@ -1448,15 +1448,18 @@ def _unpark(r: Path, parked: list[str] | None) -> None:
 
 def _staged(r: Path) -> dict[str, tuple]:
     """path → (staged index entry or None if staged as deleted, the path's blob at HEAD)."""
-    def raw(*a) -> str:
-        return subprocess.run(["git", *a], cwd=r, capture_output=True, text=True, encoding="utf-8",
-                              errors="surrogateescape", timeout=20).stdout
+    def raw(*a, ok=(0,)) -> str:
+        p = subprocess.run(["git", *a], cwd=r, capture_output=True, text=True, encoding="utf-8",
+                           errors="surrogateescape", timeout=20)
+        if p.returncode not in ok:  # a failed lookup must never read as "staged as deleted"
+            raise OSError(f"git {a[0]} failed: {p.stderr.strip()[:200]}")
+        return p.stdout
 
     out = {}
     for rel in [x for x in raw("diff", "--cached", "--name-only", "-z").split("\0") if x]:
         entry = raw("ls-files", "-s", "-z", "--", f":(literal){rel}").rstrip("\0").split(maxsplit=3)
         out[rel] = ((entry[0], entry[1]) if len(entry) == 4 else None,
-                    raw("rev-parse", "-q", "--verify", f"HEAD:{rel}").strip())
+                    raw("rev-parse", "-q", "--verify", f"HEAD:{rel}", ok=(0, 1)).strip())  # 1: not in HEAD
     return out
 
 
@@ -1488,6 +1491,9 @@ def _pull(r: Path) -> str:
     try:
         try:
             staged = _staged(r)
+        except (OSError, subprocess.SubprocessError) as e:
+            return f"nothing was pulled — couldn't read your staged changes first ({e})"
+        try:
             p = subprocess.run(["git", "pull", "--rebase", "--autostash"], cwd=r, capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError) as e:
             return f"git pull failed: {e}"

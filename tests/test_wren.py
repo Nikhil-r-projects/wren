@@ -1646,6 +1646,23 @@ class TeamTogether(unittest.TestCase):
         self.assertEqual(team.status_at(self.a, head, "Nobody")["claims"], [])                 # absent: empty, valid
         self.assertIsNone(team.status_at(self.a, "0" * 40, "Ravi"))                             # listing failed: unknown
 
+    def test_failed_staged_lookup_stops_the_pull(self):
+        from unittest import mock
+        f = self.b / "src.txt"
+        f.write_text("staged work", encoding="utf-8")
+        self.g("add", "src.txt", cwd=self.b)
+        real = subprocess.run
+
+        def flaky(cmd, *a, **k):
+            if cmd[:2] == ["git", "ls-files"] and "-s" in cmd:
+                return subprocess.CompletedProcess(cmd, 128, "", "fatal: index locked")
+            return real(cmd, *a, **k)
+        with mock.patch.object(team.subprocess, "run", side_effect=flaky):
+            problem = team.sync("Ravi", self.b)["problem"]
+        self.assertIn("nothing was pulled", problem)
+        staged = real(["git", "diff", "--cached", "--name-only"], cwd=self.b, capture_output=True, text=True).stdout
+        self.assertIn("src.txt", staged)                                               # still staged, not "deleted"
+
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")
