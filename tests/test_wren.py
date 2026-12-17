@@ -1418,6 +1418,24 @@ class TeamTogether(unittest.TestCase):
         snap.write_text(json.dumps({**st, "rev": st["rev"] - 1, "claims": []}), encoding="utf-8")   # same seen, older
         self.assertEqual(len(team.status_of(self.b, "Ravi", st["plan"])["claims"]), 1)
 
+    def test_staged_work_survives_an_auto_resolved_generated_conflict(self):
+        self.g("rm", "-q", ".github/CODEOWNERS", cwd=self.lead)
+        self.g("commit", "-qm", "drop codeowners", cwd=self.lead)
+        self.assertEqual(self.g("push", "-q", "origin", "HEAD:main", cwd=self.lead).returncode, 0)
+        co = self.b / ".github/CODEOWNERS"
+        co.write_text(co.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+        self.g("commit", "-qam", "edit codeowners", cwd=self.b)               # modify/delete conflict on a generated file
+        (self.b / "notes.txt").write_text("mine", encoding="utf-8")
+        (self.b / "src.txt").write_text("v1\n", encoding="utf-8")
+        self.g("add", "src.txt", cwd=self.b)
+        self.g("commit", "-qm", "src", cwd=self.b)
+        (self.b / "src.txt").write_text("v2\n", encoding="utf-8")
+        self.g("add", "src.txt", "notes.txt", cwd=self.b)
+        self.assertEqual(team.sync("Ravi", self.b)["problem"], "")
+        self.assertFalse((self.b / ".git/rebase-merge").exists())
+        self.assertEqual(sorted(self.g("diff", "--cached", "--name-only", cwd=self.b).stdout.split()),
+                         ["notes.txt", "src.txt"])
+
     def test_claim_refresh_keeps_unread_messages(self):
         team.assign("Ravi", "look at the flaky test list", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")

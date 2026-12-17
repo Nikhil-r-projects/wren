@@ -1362,6 +1362,8 @@ def _pull(r: Path) -> str:
                 c = subprocess.run(["git", "-c", "core.editor=true", "rebase", "--continue"], cwd=r, capture_output=True,
                                    text=True, timeout=60)
                 if c.returncode == 0:
+                    if staged and not _restage(r, staged):
+                        return "pulled; some staged edits are kept but now unstaged — `git add` them again before committing."
                     return ""
                 conflicted = git("diff", "--name-only", "--diff-filter=U", cwd=r).splitlines()  # a later commit's
                 if not conflicted:
