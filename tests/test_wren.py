@@ -1609,6 +1609,32 @@ class TeamTogether(unittest.TestCase):
             team.sync("Ravi", self.a, pull=False)
         self.assertIn("newer", st.read_text(encoding="utf-8"))                         # parked rev 1 didn't win
 
+    def test_round10_restore_conflicts_keep_both_copies(self):
+        import io
+        from contextlib import redirect_stderr
+        st = team.status_path(self.a, "Ravi")
+        st.parent.mkdir(parents=True, exist_ok=True)
+        self.g("rm", "-q", "--cached", "--ignore-unmatch", str(st.relative_to(self.a)), cwd=self.a)
+        st.write_text(json.dumps({"rev": 10, "claims": [], "done": [], "note": "parked"}), encoding="utf-8")
+        team._park_untracked(self.a)                                                   # killed with rev 10 parked
+        team.save_status(self.a, "Ravi", {"claims": [], "done": [], "note": "after kill"})
+        self.assertGreater(json.loads(st.read_text(encoding="utf-8"))["rev"], 10)      # counts the parked copy
+        with redirect_stderr(io.StringIO()):
+            team.sync("Ravi", self.a, pull=False)
+        self.assertIn("after kill", st.read_text(encoding="utf-8"))
+        kept = team.private_dir(self.a) / "team-kept"
+        self.assertTrue(any("parked" in f.read_text(encoding="utf-8") for f in kept.rglob("*") if f.is_file()))
+        note = self.a / ".wren-team/feed/n.md"
+        note.write_text("old", encoding="utf-8")
+        team._park_untracked(self.a)                                                   # killed
+        note.write_text("new", encoding="utf-8")                                       # a different copy appears
+        err = io.StringIO()
+        with redirect_stderr(err):
+            team.sync("Ravi", self.a)                                                  # recover, then a real pull
+        self.assertEqual(note.read_text(encoding="utf-8"), "new")
+        self.assertTrue(any(f.read_text(encoding="utf-8") == "old" for f in kept.rglob("n.md.*")))  # not overwritten
+        self.assertIn("team-kept", err.getvalue())
+
     def test_staged_non_ascii_path_survives(self):
         team.assign("Ravi", "check the runner", sender="Perry", path=self.lead)
         self.push(self.lead, "lead")

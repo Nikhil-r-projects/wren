@@ -325,7 +325,9 @@ def save_status(r: Path, name: str, st: dict) -> Path:
     f.parent.mkdir(parents=True, exist_ok=True)
     st = {k: v for k, v in st.items() if k not in ("seen", "rev")}
     st["plan"] = (load(r, raw=True) or {}).get("plan_id", "")
-    revs = [_order(_read_obj(x) or {})[0] for x in (f, snapshot_dir(r) / TEAM_DIR / "status" / f.name) if x.exists()]
+    parked = _parking(r) / TEAM_DIR / "status" / f.name  # a copy a killed sync left parked counts too
+    revs = [_order(_read_obj(x) or {})[0] for x in (f, snapshot_dir(r) / TEAM_DIR / "status" / f.name, parked)
+            if x.exists()]
     st["rev"] = max(revs, default=0) + 1  # newer than every copy this edit was based on
     t = time.time()
     st["seen"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"
@@ -1395,11 +1397,21 @@ def _park_untracked(r: Path) -> list[str]:
     return parked
 
 
+def _set_aside(r: Path, rel: str, data: bytes) -> Path:
+    """Keep a copy that lost a restore conflict where nothing will overwrite it, and say where."""
+    stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{secrets.token_hex(3)}"
+    dst = private_dir(r) / "team-kept" / f"{rel}.{stamp}"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(data)
+    print(f"wren: kept a second copy of {rel} at {dst} — compare it with the checkout copy", file=sys.stderr)
+    return dst
+
+
 def _unpark(r: Path, parked: list[str] | None) -> None:
     """Move parked files back. parked=None recovers whatever an earlier, killed sync left in the parking area.
-    If the checkout has the file again: a status file keeps whichever copy is newer; other team files keep yours
-    after this run's own pull, but a leftover from a killed run never overwrites the checkout (it stays parked, and
-    you're told where)."""
+    When the checkout has a different copy again, nothing is lost: a status file keeps the newer copy in place,
+    other team files keep yours after this run's own pull (the checkout keeps its copy when recovering), and the
+    other copy is set aside under .wren/team-kept/ where no later sync touches it."""
     base = _parking(r)
     recover = parked is None
     if recover:
@@ -1411,21 +1423,21 @@ def _unpark(r: Path, parked: list[str] | None) -> None:
         try:
             if f.exists():
                 mine, here = src.read_bytes(), f.read_bytes()
-                if mine == here:
-                    src.unlink()
-                    continue
-                if rel.startswith(f"{TEAM_DIR}/status/"):
-                    try:
-                        o_here, o_mine = _order(json.loads(here)), _order(json.loads(mine))
-                        keep_here = o_here > o_mine or (recover and o_here == o_mine)
-                    except (ValueError, UnicodeDecodeError, AttributeError):
+                if mine != here:
+                    if rel.startswith(f"{TEAM_DIR}/status/"):
+                        try:
+                            o_here, o_mine = _order(json.loads(here)), _order(json.loads(mine))
+                            keep_here = o_here > o_mine or (recover and o_here == o_mine)
+                        except (ValueError, UnicodeDecodeError, AttributeError):
+                            keep_here = recover
+                    else:
                         keep_here = recover
+                    _set_aside(r, rel, mine if keep_here else here)
                     if keep_here:
                         src.unlink()
                         continue
-                elif recover:
-                    print(f"wren: an older copy of {rel} is kept at {src} — the checkout has a different one",
-                          file=sys.stderr)
+                else:
+                    src.unlink()
                     continue
             f.parent.mkdir(parents=True, exist_ok=True)
             os.replace(src, f)
