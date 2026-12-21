@@ -187,10 +187,10 @@
             toast("Diagram deleted"); if (boards.length) open(boards[0].id); else { renderTabs(); draw(); } } catch (e) { toast(e.message); } }, "danger")));
     }
     function renderTabs() {
-      tabs.replaceChildren(...boards.map((b) => h("button", { type: "button", role: "tab", class: "bd-tab", "aria-selected": String(!!cur && b.id === cur.id), onclick: () => open(b.id),
+      tabs.replaceChildren(...[...boards.map((b) => h("button", { type: "button", role: "tab", class: "bd-tab", "aria-selected": String(!!cur && b.id === cur.id), onclick: () => open(b.id),
         ondblclick: () => cur && b.id === cur.id && boardMenu() }, cur && b.id === cur.id ? cur.name : b.name)),
         readOnly ? null : h("button", { type: "button", class: "bd-tab add", "aria-label": "New diagram", title: "New diagram", onclick: newSheet }, "+"),
-        cur ? h("button", { type: "button", class: "bd-tab more", "aria-label": "Diagram options", title: "Rename, export, delete", onclick: boardMenu }, "\u2022\u2022\u2022") : null);
+        cur ? h("button", { type: "button", class: "bd-tab more", "aria-label": "Diagram options", title: "Rename, export, delete", onclick: boardMenu }, "\u2022\u2022\u2022") : null].filter(Boolean));
     }
 
     // ---- drawing
