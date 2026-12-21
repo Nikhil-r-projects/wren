@@ -438,6 +438,16 @@ class ServerTests(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
 
+    def test_boards_routes(self):
+        st, r = self.req("POST", "/board/save", {"me": "Asha", "name": "Arch", "data": {"nodes": [{"id": "a", "t": "rect", "x": 0, "y": 0, "w": 9, "h": 9}], "edges": []}})
+        self.assertEqual(st, 200)
+        bid = r["board"]["id"]
+        self.assertEqual(self.req("GET", "/boards")[1]["boards"][0]["id"], bid)
+        self.assertEqual(self.req("GET", f"/board?id={bid}")[1]["board"]["data"]["nodes"][0]["t"], "rect")
+        self.assertEqual(self.req("POST", "/board/save", {"me": "Asha", "id": bid, "name": "Arch", "data": {}, "version": 7})[0], 409)
+        self.assertEqual(self.req("GET", "/boards", token=False)[0], 401)
+        self.assertEqual(self.req("POST", "/board/delete", {"me": "Asha", "id": bid})[0], 200)
+
     def test_auth(self):
         self.assertEqual(self.req("GET", "/health", token=False)[0], 200)
         self.assertEqual(self.req("POST", "/ask", {"question": "x"}, token=False)[0], 401)

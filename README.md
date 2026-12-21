@@ -152,6 +152,11 @@ One page for the whole team, with the hackathon clock as a tape measure across t
   type or table (found in commits by the agent hook), and contract endpoints not built yet show as planned.
   **Work**: tasks by status. Pan, zoom, pinch, drag cards (kept per device), click a card for its connections,
   search, full screen, copy as Mermaid, download as SVG. No AI call, so it's free and the same for everyone.
+  **Diagrams** (inspired by ProBu's high-level diagrams): architecture sketches the group draws together. Boxes,
+  circles, decisions, databases, groups, labelled arrows, text and a pencil; undo/redo; Dark or Light paper;
+  hand-drawn, clean or mono lettering; several diagrams as tabs. Start blank, from a web-app template, or **Draw
+  from the project** (a group per folder, a box per file, arrows where someone uses someone else's code). Saved for
+  the whole group; if two people save at once, the second chooses whose version to keep. Agents can read, not draw.
 - **Group**: members and ranks, invite QR, join requests, rules, edit info, leave or hand over leadership.
 - **Ask Wren**: questions about your code; on the laptop, answers open the file in VS Code.
 - **Mishti** (laptop only): sits on the tape at "now", walks along as time passes, purrs when a task is done,

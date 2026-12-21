@@ -30,6 +30,7 @@ const RULE_TEXT: Record<string, Record<string, string>> = {
 };
 const SYMBOL_KINDS = ["endpoint", "function", "type", "component", "env", "table", "event", "file"];
 
+class Conflict extends Error { constructor(public body: Doc) { super("conflict"); } }
 class Fail extends Error { constructor(public status: number, msg: string) { super(msg); } }
 const need = (ok: unknown, msg: string, status = 403) => { if (!ok) throw new Fail(status, msg); };
 const now = () => new Date().toISOString();
@@ -235,6 +236,26 @@ async function agentNote(gid: string, d: Doc, who: Who, b: Doc) {
   return { id: ids[0]?.id, conflicts };
 }
 
+// ---------------------------------------------------------------- diagrams (Canvas → Diagrams)
+// Same checks as wren/boards.py: only known shapes, finite numbers, short text, a size cap.
+const SHAPES = ["rect", "ellipse", "diamond", "cyl", "text", "frame", "draw"];
+const num = (v: unknown, lo = -1e6, hi = 1e6) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.min(hi, Math.max(lo, n)) * 10) / 10 : 0; };
+function cleanBoard(d: Doc) {
+  const nodes = (Array.isArray(d?.nodes) ? d.nodes : []).slice(0, 400).filter((n: Doc) => SHAPES.includes(n?.t)).map((n: Doc) => {
+    const o: Doc = { id: str(n.id, 24).replace(/[^\w-]/g, "") || rand(6), t: n.t, x: num(n.x), y: num(n.y), w: num(n.w, 4, 5000), h: num(n.h, 4, 5000),
+      text: str(n.text, 300), c: Number.isInteger(n.c) && n.c >= 0 && n.c <= 6 ? n.c : 0 };
+    if (n.dash) o.dash = true;
+    if (n.t === "draw") o.pts = (Array.isArray(n.pts) ? n.pts : []).slice(0, 2000).map((p: Doc) => [num(p?.[0]), num(p?.[1])]);
+    return o; });
+  const ids = new Set(nodes.map((n: Doc) => n.id));
+  const edges = (Array.isArray(d?.edges) ? d.edges : []).slice(0, 600).filter((e: Doc) => ids.has(e?.a) && ids.has(e?.b) && e.a !== e.b).map((e: Doc) => {
+    const o: Doc = { id: str(e.id, 24).replace(/[^\w-]/g, "") || rand(6), a: e.a, b: e.b, text: str(e.text, 120) };
+    if (e.dash) o.dash = true; if (e.end === false) o.end = false; return o; });
+  const out = { nodes, edges };
+  need(JSON.stringify(out).length < 300_000, "This diagram is too big to save. Split it into two.", 413);
+  return out;
+}
+
 // ---------------------------------------------------------------- request handling
 type Who = { gid: string; name: string; kind: string; agent: string | null; profile: string | null; hash: string };
 async function whoIs(req: Request): Promise<Who | null> {
@@ -395,6 +416,14 @@ async function route(req: Request, path: string, q: URLSearchParams, b: Doc): Pr
       const { data: links } = await db.from("links").select("owner, file, to_kind, to_name, to_owner, updated_at").eq("group_id", gid);
       return { symbols: data || [], links: links || [] };
     }
+    if (path === "/boards") {
+      const { data } = await db.from("boards").select("id, name, version, created_by, updated_by, updated_at").eq("group_id", gid).order("updated_at", { ascending: false });
+      return { boards: data || [] };
+    }
+    if (path === "/board") {
+      const { data } = await db.from("boards").select("id, name, data, version, created_by, updated_by, updated_at").eq("group_id", gid).eq("id", String(q.get("id") || "")).maybeSingle();
+      need(data, "That diagram was deleted.", 404); return { board: data };
+    }
     if (path === "/team/docs") return { docs: (d.docs || []).map((x: Doc) => ({ path: x.path, title: x.title, kind: x.kind, updated: x.updated })) };
     if (path === "/team/doc") { const x = (d.docs || []).find((y: Doc) => y.path === q.get("path")); need(x, "No such doc.", 404); return { path: x.path, text: x.text }; }
     if (path === "/connect") return { urls: {} };
@@ -411,6 +440,34 @@ async function route(req: Request, path: string, q: URLSearchParams, b: Doc): Pr
     return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expires_in: 900, kind };
   }
   if (who.kind === "agent" && path.startsWith("/group/")) throw new Fail(403, "AI agents can't change the group. Ask a person.");
+  if (path === "/board/save" || path === "/board/delete") {
+    need(who.kind === "person", "AI agents can read diagrams but not change them.");
+    const id = str(b.id, 24).replace(/[^\w-]/g, "");
+    if (path === "/board/delete") {
+      const { data: cur } = await db.from("boards").select("name, created_by").eq("group_id", gid).eq("id", id).maybeSingle(); need(cur, "That diagram was already deleted.", 404);
+      need(isAdmin(d, me) || cur!.created_by === me, "Only admins or the person who made it can delete a diagram.");
+      await db.from("boards").delete().eq("group_id", gid).eq("id", id);
+      await addEvents(gid, [{ actor: me, verb: "group", channel: "general", detail: `deleted the diagram \u201c${cur!.name}\u201d` }]);
+      return { ok: true };
+    }
+    const name = str(b.name, 60).trim() || "Untitled diagram", data = cleanBoard(b.data || {});
+    if (!id) {
+      const { count } = await db.from("boards").select("id", { count: "exact", head: true }).eq("group_id", gid);
+      need((count || 0) < 20, "A group can keep 20 diagrams. Delete one first.");
+      const nid = rand(6).replace(/[^\w-]/g, "x");
+      const { error } = await db.from("boards").insert({ group_id: gid, id: nid, name, data, version: 1, created_by: me, updated_by: me, updated_at: now() }); if (error) throw error;
+      await addEvents(gid, [{ actor: me, verb: "group", channel: "general", detail: `drew a new diagram \u201c${name}\u201d on the Canvas` }]);
+      return { board: { id: nid, name, data, version: 1, created_by: me, updated_by: me } };
+    }
+    const { data: cur } = await db.from("boards").select("name, data, version, updated_by, updated_at").eq("group_id", gid).eq("id", id).maybeSingle();
+    need(cur, "That diagram was deleted.", 404);
+    if (Number(b.version) !== cur!.version) throw new Conflict({ error: `${cur!.updated_by} changed this diagram while you were editing.`, board: { id, ...cur } });
+    const { data: upd, error } = await db.from("boards").update({ name, data, version: cur!.version + 1, updated_by: me, updated_at: now() })
+      .eq("group_id", gid).eq("id", id).eq("version", cur!.version).select("id");
+    if (error) throw error;
+    if (!upd || !upd.length) throw new Conflict({ error: "Someone saved this diagram a moment ago.", board: null });
+    return { board: { id, name, version: cur!.version + 1, updated_by: me } };
+  }
   if (path === "/cloud/push") {
     return await mutate(gid, (doc, evs) => {
       if (b.plan) { need(isAdmin(doc, me), "Only admins can replace the team contract."); doc.plan = { modules: (b.plan.modules || []).slice(0, 50), endpoints: (b.plan.endpoints || []).slice(0, 200) }; }
@@ -572,6 +629,7 @@ Deno.serve(async (req) => {
     const out = await route(req, path, url.searchParams, body);
     return new Response(JSON.stringify(out), { headers: { ...CORS, "Content-Type": "application/json" } });
   } catch (e) {
+    if (e instanceof Conflict) return new Response(JSON.stringify(e.body), { status: 409, headers: { ...CORS, "Content-Type": "application/json" } });
     const status = e instanceof Fail ? e.status : e instanceof SyntaxError ? 400 : 500;
     const msg = e instanceof Fail ? e.message : status === 400 ? "Bad request." : "Something went wrong on the server.";
     if (status === 500) console.error(e);

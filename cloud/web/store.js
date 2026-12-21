@@ -129,7 +129,19 @@
     const links = [L("Malay", "frontend/src/api/client.ts", "endpoint", "POST /api/reports", "Nikhil"), L("Malay", "frontend/src/api/client.ts", "endpoint", "GET /api/reports", "Nikhil"),
       L("Malay", "frontend/src/api/client.ts", "type", "ReportCreate", "Nikhil"), L("Nikhil", "backend/app/main.py", "function", "predict", "Farhan"),
       L("Farhan", "ml/train.py", "table", "reports", "Nikhil")];
-    return { plan, tasks, activity, hack, group, registry, links };
+    const F = (id, x, y, w, h, text, c) => ({ id, t: "frame", x, y, w, h, text, c });
+    const R = (id, x, y, text, c, t) => ({ id, t: t || "rect", x, y, w: 180, h: t === "cyl" ? 60 : 48, text, c });
+    const boards = [{ id: "arch", name: "High-level architecture", version: 3, created_by: "Nikhil", updated_by: "Malay", updated_at: iso(now - 50 * 60000), data: {
+      nodes: [F("f1", 0, 0, 220, 170, "Clients", 3), F("f2", 300, 0, 220, 110, "Frontend \u00b7 Malay", 6), F("f3", 600, 0, 220, 240, "Backend \u00b7 Nikhil", 2),
+        F("f4", 900, 0, 220, 110, "ML \u00b7 Farhan", 5), F("f5", 900, 160, 220, 190, "Data", 1), F("f6", 600, 290, 220, 110, "External", 0),
+        R("n1", 20, 40, "Villager's phone", 3), R("n2", 20, 100, "Panchayat dashboard", 3), R("n3", 320, 40, "React app", 6),
+        R("n4", 620, 40, "Reports API", 2), R("n5", 620, 100, "/api/predict", 2), R("n6", 620, 170, "Auth (phone OTP)", 4),
+        R("n7", 920, 40, "predict(text, image_url)", 5), R("n8", 920, 200, "reports", 1, "cyl"), R("n9", 920, 280, "Photo bucket", 1), R("n10", 620, 330, "SMS gateway", 0),
+        { id: "n11", t: "text", x: 300, y: 150, w: 220, h: 40, text: "Works offline: SMS fallback", c: 4 }],
+      edges: [{ id: "e1", a: "n1", b: "n3", text: "HTTPS" }, { id: "e2", a: "n2", b: "n3", text: "" }, { id: "e3", a: "n3", b: "n4", text: "JSON" }, { id: "e4", a: "n3", b: "n5", text: "score" },
+        { id: "e5", a: "n5", b: "n7", text: "import" }, { id: "e6", a: "n4", b: "n8", text: "SQL" }, { id: "e7", a: "n4", b: "n9", text: "photos" },
+        { id: "e8", a: "n6", b: "n10", text: "OTP", dash: true }, { id: "e9", a: "n1", b: "n10", text: "SMS", dash: true }] } }];
+    return { plan, tasks, activity, hack, group, registry, links, boards };
   }
 
   // Smaller demo workspaces, so switching between projects can be tried. You are Nikhil in each.
@@ -177,6 +189,7 @@
   const DEMO_WS = [["jal", "JalSentinel"], ["ras", "RAS club app"], ["ntt", "NTT accelerator paper"]];
   const demoKey = (ws) => (ws === "jal" ? "wren.demo" : `wren.demo.${ws}`);
   function demoState(ws) { let st = LS.get(demoKey(ws), null);
+    if (st && !st.boards) { st.boards = ws === "jal" ? seed().boards : []; LS.set(demoKey(ws), st); }
     if (!st || !st.plan || !st.group || !st.registry || !st.links) { st = ws === "jal" ? seed() : seedSmall(ws); LS.set(demoKey(ws), st); } return st; }
 
   function fmt(sec) { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
@@ -259,6 +272,17 @@
       "GET /group": (q) => ({ group: groupView(q.me) }),
       "GET /agents/feed": () => ({ events: st.activity.filter((e) => e.channel === "agents").slice(-100) }),
       "GET /agents/registry": () => ({ symbols: st.registry || [], links: st.links || [] }),
+      "GET /boards": () => ({ boards: (st.boards || []).map(({ data, ...b }) => b).sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1)) }),
+      "GET /board": (q) => { const b = (st.boards || []).find((x) => x.id === q.id); need(b, "That diagram was deleted."); return { board: b }; },
+      "POST /board/save": (b) => { st.boards = st.boards || []; const name = String(b.name || "").trim().slice(0, 60) || "Untitled diagram";
+        if (!b.id) { need(st.boards.length < 20, "A group can keep 20 diagrams. Delete one first."); const nb = { id: Math.random().toString(36).slice(2, 8), name, data: b.data, version: 1, created_by: b.me, updated_by: b.me, updated_at: iso(Date.now()) };
+          st.boards.push(nb); log(b.me, "group", null, `drew a new diagram \u201c${name}\u201d on the Canvas`, "general"); return { board: nb }; }
+        const cur = st.boards.find((x) => x.id === b.id); need(cur, "That diagram was deleted.");
+        if (b.version !== cur.version) { const e = new Error(`${cur.updated_by} changed this diagram while you were editing.`); e.status = 409; e.body = { error: e.message, board: cur }; throw e; }
+        Object.assign(cur, { name, data: b.data, version: cur.version + 1, updated_by: b.me, updated_at: iso(Date.now()) }); save(); return { board: { id: cur.id, name, version: cur.version, updated_by: b.me } }; },
+      "POST /board/delete": (b) => { const cur = (st.boards || []).find((x) => x.id === b.id); need(cur, "That diagram was already deleted.");
+        need(isAdmin(b.me) || cur.created_by === b.me, "Only admins or the person who made it can delete a diagram.");
+        st.boards = st.boards.filter((x) => x !== cur); log(b.me, "group", null, `deleted the diagram \u201c${cur.name}\u201d`, "general"); return { ok: true }; },
       "GET /me": () => { const p = profile();
         return { profile: { id: "demo", ...p }, workspaces: DEMO_WS.map(([w]) => { const x = w === ws ? st : demoState(w), g = x.group, m = g.members.find((y) => y.name === p.name) || g.members[0];
           const ts = Object.entries(x.tasks).flatMap(([o, l]) => l.map((tk) => [o, tk]));
@@ -367,7 +391,7 @@
       const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...(key ? { "X-Wren-Token": key } : {}), ...(profile ? { "X-Wren-Profile": profile } : {}) },
         body: method === "GET" ? undefined : JSON.stringify(body || {}) });
       const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
-      if (!r.ok) { const e = new Error(j.error || `Wren answered ${r.status}`); e.status = r.status; throw e; }
+      if (!r.ok) { const e = new Error(j.error || `Wren answered ${r.status}`); e.status = r.status; e.body = j; throw e; }
       return j;
     };
     const live = {

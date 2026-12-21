@@ -8,11 +8,12 @@
 (function () {
   "use strict";
   const NS = "http://www.w3.org/2000/svg";
-  const LEVELS = [["team", "Team"], ["code", "Code"], ["work", "Work"]];
+  const LEVELS = [["team", "Team"], ["code", "Code"], ["work", "Work"], ["diagrams", "Diagrams"]];
   const ABOUT = {
     team: "Who is in the project, which parts of the code they own, and whose code they rely on.",
     code: "Each person's files and what they declare. An arrow means a file uses someone else's endpoint, function, type or table.",
     work: "Every task by status. An arrow means one task mentions another; a coloured edge marks code that belongs to someone else.",
+    diagrams: "",
   };
   const KIND_LABEL = { endpoint: "endpoint", function: "function", type: "type", component: "component", env: "env", table: "table", event: "event", file: "file", planned: "planned" };
   const STATUS = [["todo", "To do"], ["doing", "In progress"], ["review", "In review"], ["done", "Done"]];
@@ -126,7 +127,7 @@
   function view(ctx) {
     const { h, toast, openSheet, avatarColor, data, groupId, B } = ctx;
     const LS = window.WrenStore.LS;
-    let level = LS.get("wren.canvas.level", "code");
+    let level = LS.get("wren.canvas.level", "code"), boardEl = null;
     if (!LEVELS.some(([l]) => l === level)) level = "code";
     let query = "", selected = null, cam = { x: 40, y: 30, k: 1 };
     const posKey = () => `wren.canvas.pos.${groupId}.${level}`;
@@ -145,6 +146,7 @@
     let g = null, byId = {};
 
     function build() {
+      if (level === "diagrams") { g = { nodes: [], edges: [] }; byId = {}; return; }
       g = { team: teamGraph, code: codeGraph, work: workGraph }[level](data);
       const saved = LS.get(posKey(), {}) || {};
       g.nodes.forEach((n) => { if (saved[n.id]) { n.x = saved[n.id][0]; n.y = saved[n.id][1]; } });
@@ -336,7 +338,7 @@
     // ---- toolbar
     const seg = h("div", { class: "seg", role: "group", "aria-label": "Level" }, LEVELS.map(([l, label]) => h("button", { type: "button", "aria-pressed": String(l === level),
       onclick: (e) => { level = l; LS.set("wren.canvas.level", l); selected = null; panel.hidden = true; seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
-        about.textContent = ABOUT[l]; build(); draw(); fit(); } }, label)));
+        about.textContent = ABOUT[l]; showLevel(); } }, label)));
     const search = h("input", { type: "search", class: "cv-search", placeholder: "Find a person, file or name", "aria-label": "Find on the canvas",
       oninput: () => { query = search.value.trim().toLowerCase(); draw(); } });
     const about = h("p", { class: "muted cv-about", text: ABOUT[level] });
@@ -346,14 +348,22 @@
     const full = B("Full screen", () => { wrap.classList.toggle("full"); full.textContent = wrap.classList.contains("full") ? "Close full screen" : "Full screen"; setTimeout(fit, 60); }, "quiet small");
     const legend = h("div", { class: "legend cv-legend" }, h("span", {}, h("i", { class: "l-uses" }), "uses their code"), h("span", {}, h("i", { class: "l-calls" }), "calls it (contract)"),
       h("span", {}, h("i", { class: "l-asks" }), "asked or needs"), h("span", {}, h("i", { class: "l-owns" }), "owns"));
-    const bar = h("div", { class: "cv-bar" }, seg, search,
+    const bar = h("div", { class: "cv-bar" }, search,
       h("div", { class: "row" }, full, B("Mermaid", showMermaid, "quiet small"), B("Download SVG", exportSvg, "quiet small"),
         B("Tidy up", () => { LS.del(posKey()); build(); draw(); fit(); toast("Cards back in their columns"); }, "quiet small")));
     const stage = h("div", { class: "cv-stage paper" }, svg, tools, panel);
     panel.hidden = true;
-    wrap.append(bar, about, legend, stage, list);
-    build(); draw();
-    requestAnimationFrame(() => requestAnimationFrame(fit));
+    const graphPart = h("div", { class: "cv-graph" }, bar, about, legend, stage, list);
+    const boardPart = h("div", { class: "cv-boards" });
+    function showLevel() {
+      const diagrams = level === "diagrams";
+      graphPart.hidden = diagrams; boardPart.hidden = !diagrams;
+      if (diagrams) { if (!boardEl && window.WrenBoard && ctx.board) { boardEl = window.WrenBoard.view(ctx.board); boardPart.append(boardEl); } return; }
+      build(); draw(); requestAnimationFrame(() => requestAnimationFrame(fit));
+    }
+    seg.classList.add("cv-levels");
+    wrap.append(seg, graphPart, boardPart);
+    showLevel();
     return wrap;
   }
 

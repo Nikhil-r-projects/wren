@@ -148,8 +148,8 @@ class Engine:
 
 
 APP_DIR = Path(__file__).parent / "data" / "app"
-MEMBER_GET = {"/agents/feed", "/agents/registry", "/team/plan", "/team/board", "/team/activity", "/team/docs", "/team/doc", "/group"}   # what a group member's personal key can reach
-MEMBER_POST = {"/agents/note", "/team/move", "/team/comment", "/team/post", "/team/task", "/team/task/assign", "/team/task/delete", "/ask", "/group/update", "/group/rules", "/group/invite", "/group/request", "/group/add", "/group/admin", "/group/leader", "/group/remove", "/group/leave"}
+MEMBER_GET = {"/boards", "/board", "/agents/feed", "/agents/registry", "/team/plan", "/team/board", "/team/activity", "/team/docs", "/team/doc", "/group"}   # what a group member's personal key can reach
+MEMBER_POST = {"/board/save", "/board/delete", "/agents/note", "/team/move", "/team/comment", "/team/post", "/team/task", "/team/task/assign", "/team/task/delete", "/ask", "/group/update", "/group/rules", "/group/invite", "/group/request", "/group/add", "/group/admin", "/group/leader", "/group/remove", "/group/leave"}
 APP_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
              ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json"}
 APP_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
@@ -273,6 +273,14 @@ def make_handler(engine: Engine, token: str, allowed_hosts=()):
                         return self._send(200, item)
                     except queue.Empty:
                         return self._send(204, b"")
+                if u.path in ("/boards", "/board"):
+                    from wren import boards
+                    try:
+                        if u.path == "/boards":
+                            return self._send(200, {"boards": boards.list_boards(engine.default_project)})
+                        return self._send(200, {"board": boards.get(engine.default_project, (qs.get("id") or [""])[0])})
+                    except boards.BoardError as e:
+                        return self._send(e.status, {"error": str(e)})
                 if u.path in ("/agents/feed", "/agents/registry"):
                     from wren import agentbus
                     bk = agentbus.backend(engine.default_project)
@@ -399,6 +407,18 @@ def make_handler(engine: Engine, token: str, allowed_hosts=()):
                         except sl.ScaffoldError as e:
                             res["markdown"] += f"\n\n_Scaffold engine not reachable: {e}_"
                     return self._send(200, res)
+                if u.path in ("/board/save", "/board/delete"):
+                    from wren import boards, group
+                    root = p or engine.default_project
+                    g = group.load(root)
+                    if g and not group.member(g, me):
+                        raise group.GroupError("You're not in this group any more.")
+                    try:
+                        if u.path == "/board/save":
+                            return self._send(200, {"board": boards.save(root, me or "someone", b)})
+                        return self._send(200, boards.delete(root, me or "someone", b.get("id"), bool(not g or group.is_admin(g, me))))
+                    except boards.BoardError as e:
+                        return self._send(e.status, e.body or {"error": str(e)})
                 if u.path == "/agents/note":
                     from wren import agentbus
                     os.environ["WREN_ME"] = me or ""  # the local channel signs notes with the caller's name

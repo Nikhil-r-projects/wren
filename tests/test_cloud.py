@@ -140,6 +140,27 @@ class LocalChannel(unittest.TestCase):
         self.assertTrue(done)
 
 
+class LocalBoards(unittest.TestCase):
+    def test_save_conflict_delete(self):
+        from wren import boards
+        d = repo()
+        try:
+            data = {"nodes": [{"id": "a", "t": "rect", "x": 0, "y": 0, "w": 10, "h": 10, "text": "A"}, {"id": "b", "t": "ellipse", "x": 50, "y": 0, "w": 10, "h": 10}],
+                    "edges": [{"id": "e", "a": "a", "b": "b", "end": False}]}
+            b = boards.save(d, "Asha", {"name": "Plan", "data": data})
+            self.assertTrue((d / ".wren-team/boards" / f"{b['id']}.json").exists())
+            self.assertEqual(boards.save(d, "Ravi", {"id": b["id"], "name": "Plan", "data": data, "version": 1})["version"], 2)
+            with self.assertRaises(boards.Conflict):
+                boards.save(d, "Asha", {"id": b["id"], "name": "Plan", "data": data, "version": 1})
+            self.assertEqual(boards.get(d, b["id"])["data"]["edges"][0]["end"], False)
+            with self.assertRaises(boards.BoardError):
+                boards.delete(d, "Ravi", b["id"], is_admin=False)
+            boards.delete(d, "Asha", b["id"], is_admin=False)
+            self.assertEqual(boards.list_boards(d), [])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -225,6 +246,50 @@ class Online(unittest.TestCase):
         # removed from a group: it drops out of the list
         self.k(other["key"]).call("POST", "/group/remove", {"name": "Nikhil"})
         self.assertEqual({w["name"] for w in self.raw("GET", "/me", profile=P)[1]["workspaces"]}, {"JalSentinel", "RAS club app"})
+
+    def test_boards(self):
+        a = self.api.call("POST", "/group/create", {"name": "Drawn", "me": "Nikhil"})
+        N = self.k(a["key"])
+        code = N.call("GET", "/group")["group"]["invite"]
+        M = self.k(self.api.call("POST", "/group/join", {"code": code, "name": "Malay"})["key"])
+        data = {"nodes": [{"id": "a", "t": "rect", "x": 0, "y": 0, "w": 160, "h": 50, "text": "API", "c": 2},
+                          {"id": "b", "t": "cyl", "x": 300, "y": 0, "w": 160, "h": 60, "text": "DB"},
+                          {"id": "x", "t": "script", "x": 0, "y": 0, "w": 1, "h": 1}, {"id": "d", "t": "draw", "x": 1e12, "y": "nan", "w": 5, "h": 5, "pts": [[0, 0], [3, 4]]}],
+                "edges": [{"id": "e", "a": "a", "b": "b", "text": "SQL"}, {"id": "bad", "a": "a", "b": "missing"}]}
+        b = N.call("POST", "/board/save", {"name": "Architecture", "data": data})["board"]
+        full = M.call("GET", f"/board?id={b['id']}")["board"]
+        self.assertEqual([n["t"] for n in full["data"]["nodes"]], ["rect", "cyl", "draw"])   # unknown shapes dropped
+        self.assertEqual(full["data"]["nodes"][2]["x"], 1e6)                                      # numbers clamped
+        self.assertEqual([e["id"] for e in full["data"]["edges"]], ["e"])                         # dangling arrows dropped
+        self.assertTrue(any("drew a new diagram" in e["detail"] for e in N.call("GET", "/team/activity?channel=general")["events"]))
+        v = M.call("POST", "/board/save", {"id": b["id"], "name": "Architecture", "data": data, "version": 1})["board"]["version"]
+        self.assertEqual(v, 2)
+        with self.assertRaises(cloud.CloudError) as e:   # Nikhil still holds version 1
+            N.call("POST", "/board/save", {"id": b["id"], "name": "Architecture", "data": data, "version": 1})
+        self.assertEqual(e.exception.status, 409)
+        st, body = self.raw("POST", "/board/save", {"id": b["id"], "name": "x", "data": data, "version": 1}, token=a["key"])
+        self.assertEqual((st, body["board"]["version"], body["board"]["updated_by"]), (409, 2, "Malay"))
+        self.assertEqual(M.call("GET", "/boards")["boards"][0]["updated_by"], "Malay")
+        # agents read, never draw
+        dc = M.call("POST", "/device/code", {"kind": "agent", "label": "Codex"})["code"]
+        d = repo()
+        try:
+            cloud.link(d, self.base, dc)
+            ag = cloud.client(d)
+            self.assertEqual(len(ag.call("GET", "/boards")["boards"]), 1)
+            with self.assertRaises(cloud.CloudError):
+                ag.call("POST", "/board/save", {"name": "agent art", "data": data})
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        with self.assertRaises(cloud.CloudError) as e:   # Malay didn't make it and isn't an admin
+            M.call("POST", "/board/delete", {"id": b["id"]})
+        self.assertEqual(e.exception.status, 403)
+        with self.assertRaises(cloud.CloudError) as e:
+            N.call("POST", "/board/save", {"name": "huge", "data": {"nodes": [{"id": f"n{i}", "t": "draw", "x": 0, "y": 0, "w": 9, "h": 9,
+                                                                                 "pts": [[j, j] for j in range(2000)]} for i in range(40)]}})
+        self.assertEqual(e.exception.status, 413)
+        N.call("POST", "/board/delete", {"id": b["id"]})
+        self.assertEqual(N.call("GET", "/boards")["boards"], [])
 
     def test_code_links(self):
         a = self.api.call("POST", "/group/create", {"name": "Linked", "me": "Farhan"})
