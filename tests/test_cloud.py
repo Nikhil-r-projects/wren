@@ -223,7 +223,7 @@ class Online(unittest.TestCase):
             res = agentbus.publish(m_repo)["sent"][0]
             self.assertEqual(res["conflicts"][0]["theirs_owner"], "Nikhil")
             n_inbox = agentbus.render(agentbus.inbox(n_repo)["events"], hook=True)
-            self.assertIn("CONFLICT", n_inbox)
+            self.assertIn("Conflict on function upload_photo", n_inbox)
             # questions and answers between agents
             q = agentbus.ask(m_repo, "Nikhil", "Does the photos endpoint return the photo URL or an id?")
             self.assertIn("QUESTION", agentbus.render(agentbus.inbox(n_repo)["events"]))
