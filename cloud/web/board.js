@@ -244,14 +244,14 @@
       if (readOnly || (!items.length && !e)) { selbar.hidden = true; return; }
       selbar.hidden = false;
       const colourOf = items.length ? items[0].c || 0 : 0;
-      selbar.replaceChildren(
+      selbar.replaceChildren(...[
         items.length ? h("div", { class: "bd-sw", role: "radiogroup", "aria-label": "Colour" }, COLOURS.map((c, i) => h("button", { type: "button", role: "radio", class: `c${i}`, "aria-checked": String(i === colourOf), "aria-label": c, title: c,
           onclick: () => commit(() => items.forEach((n) => (n.c = i))) }))) : null,
         h("button", { type: "button", class: "bd-sb", "aria-pressed": String(!!(items.length ? items[0].dash : e.dash)), onclick: () => commit(() => (items.length ? items.forEach((n) => (n.dash = !n.dash)) : (e.dash = !e.dash))) }, "Dashed"),
         e ? h("button", { type: "button", class: "bd-sb", "aria-pressed": String(e.end !== false), onclick: () => commit(() => (e.end = e.end === false ? true : false)) }, "Arrowhead") : null,
         items.length === 1 || e ? h("button", { type: "button", class: "bd-sb", onclick: () => startEdit(items[0] ? { node: items[0].id } : { edge: e.id }) }, "Edit text") : null,
         items.length ? h("button", { type: "button", class: "bd-sb", onclick: duplicate }, "Duplicate") : null,
-        h("button", { type: "button", class: "bd-sb danger", onclick: remove }, "Delete"));
+        h("button", { type: "button", class: "bd-sb danger", onclick: remove }, "Delete")].filter(Boolean));
     }
 
     // ---- editing actions
