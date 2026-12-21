@@ -621,7 +621,7 @@
       return h("button", { class: "ws" + (here ? " here" : ""), type: "button", "aria-current": here ? "true" : null,
           onclick: async () => { if (here) { closeSheet(); return; } try { toast(`Opening ${w.name}`); await S.switchTo(w.group); } catch (e) { toast(e.message); } } },
         h("span", { class: "gicon sm", "aria-hidden": "true", text: initials(w.name) }),
-        h("span", { class: "who" }, h("strong", { text: w.name }), h("small", { text: `${w.kind === "project" ? "Project" : "Hackathon"}, ${w.members} people${w.deadline ? `, due ${w.deadline}` : w.left ? `, ${w.left} left` : ""}` }),
+        h("span", { class: "who" }, h("strong", { text: w.name }), h("small", { text: `${w.kind === "project" ? "Project" : "Hackathon"}, ${w.members} ${w.members === 1 ? "person" : "people"}${w.deadline ? `, due ${w.deadline}` : w.left ? `, ${w.left} left` : ""}` }),
           h("small", { class: "wsbits", text: `You're ${w.me}${w.rank !== "member" ? ` (${RANK[w.rank].toLowerCase()})` : ""}. ${bits[0].toUpperCase()}${bits.slice(1)}.` })),
         here ? h("span", { class: "badge here", text: "Open now" }) : h("span", { class: "go", "aria-hidden": "true", text: "\u2192" })); };
     const joinIn = h("input", { id: "joinLink", placeholder: "Paste an invite link", "aria-label": "Invite link" });
