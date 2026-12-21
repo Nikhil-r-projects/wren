@@ -40,7 +40,7 @@
   const avatar = (name, agent, small) => agent
     ? h("span", { class: "av ai" + (small ? " sm" : ""), title: `${agent} (AI agent for ${name})`, text: "AI" })
     : h("span", { class: "av" + (small ? " sm" : ""), "data-c": tint(name), title: name, text: initials(name) });
-  const hhmm = (t) => (t || "").slice(11, 16);
+  const hhmm = (t) => { t = String(t || ""); if (/(Z|[+-]\d\d:\d\d)$/.test(t)) { const d = new Date(t); if (!isNaN(d)) return d.toTimeString().slice(0, 5); } return t.slice(11, 16); };
   const ICONS = {
     today: "M4 11.5 12 5l8 6.5V20h-5v-5H9v5H4z",
     board: "M4 5h4.5v14H4zM9.75 5h4.5v9h-4.5zM15.5 5H20v6h-4.5z",
@@ -49,6 +49,7 @@
     docs: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
     map: "M5 6h5v4H5zM14 4h5v4h-5zM14 16h5v4h-5zM10 8h2v10h2M12 6h2",
     ask: "M12 3a8 8 0 1 0 4.5 14.6L21 20l-1.6-4.2A8 8 0 0 0 12 3zM9.5 9.5a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.8.6-.8 1.1M12 15.6v.1",
+    agents: "M7 8h10v9H7zM12 4v4M9.5 12v.1M14.5 12v.1M4 12h3M17 12h3M10 15h4",
   };
   const icon = (n) => s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: ICONS[n], fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linejoin": "round", "stroke-linecap": "round" }));
 
@@ -160,10 +161,10 @@
   }
 
   // ---------------------------------------------------------------- nav
-  const VIEWS = [["today", "Today"], ["board", "Board"], ["chat", "Chat"], ["group", "Group"], ["docs", "Docs"], ["map", "Map"], ["ask", "Ask Wren"]];
-  const PHONE = ["today", "board", "chat", "ask", "group"];
+  const VIEWS = [["today", "Today"], ["board", "Board"], ["chat", "Chat"], ["agents", "Agents"], ["group", "Group"], ["docs", "Docs"], ["map", "Map"], ["ask", "Ask Wren"]];
+  const PHONE = ["today", "board", "chat", "agents", "group"];
   function renderNav() {
-    const count = { today: waitingOnMe().length, board: state.board.review.length, group: (G().requests || []).length };
+    const count = { today: waitingOnMe().length, board: state.board.review.length, group: (G().requests || []).length, agents: state.agentAlerts || 0 };
     const mk = (id, label) => h("button", { class: "nav", type: "button", "aria-current": state.view === id ? "page" : null, onclick: () => go(id) },
       icon(id), h("span", { text: id === "ask" && window.innerWidth < 1024 ? "Ask" : label }), count[id] ? h("span", { class: "count", text: count[id], "aria-label": `${count[id]} waiting` }) : null);
     $("#railLinks").replaceChildren(...VIEWS.map(([id, l]) => mk(id, l)));
@@ -187,7 +188,7 @@
     p.append(h("time", { datetime: ev.t, text: hhmm(ev.t) }));
     return h("li", {}, avatar(ev.actor, ev.agent), h("div", {}, p, ev.detail ? h("p", { class: "d" }, rich(ev.detail)) : null));
   }
-  const timelineList = (n) => { const evs = state.events.slice(-n).reverse();
+  const timelineList = (n) => { const evs = state.events.filter((e) => e.channel !== "agents").slice(-n).reverse();
     return evs.length ? evs.map(eventLine) : [h("li", { class: "muted", text: "Nothing yet. Claim a task and it shows up here." })]; };
   const renderTimeline = () => $("#timeline").replaceChildren(...timelineList(40));
 
@@ -303,7 +304,7 @@
       })),
       h("section", { class: "today-tl" }, h("h2", { class: "sec", text: "Timeline" }), h("ol", { class: "tl" }, timelineList(12))));
     if (!window.matchMedia("(min-width:1024px)").matches) p.append(h("div", { class: "row", style: "margin-top:28px" },
-      B("Settings", settings, "quiet small"), B("Docs", () => go("docs"), "quiet small"), B("Team map", () => go("map"), "quiet small")));
+      B("Settings", settings, "quiet small"), B("Ask Wren", () => go("ask"), "quiet small"), B("Docs", () => go("docs"), "quiet small"), B("Team map", () => go("map"), "quiet small")));
     return p;
   }
 
@@ -369,8 +370,8 @@
   async function groupAct(path, body, msg) { await api("POST", path, body); if (msg) toast(msg); closeSheet(); await refresh(); }
   async function inviteLink(code) {
     if (!code) return null;
-    if (S.mode === "demo") return `https://wren.example/app/#join=${code}`;
-    if (S.member) return `${location.origin}/app/#join=${code}`;
+    if (S.mode === "demo") return `https://wren.example/#join=${code}`;
+    if (S.cloud || S.member) return `${location.origin}${location.pathname}#join=${code}`;
     if (!state.shareUrls) state.shareUrls = (await api("GET", "/connect").catch(() => ({ urls: {} }))).urls || {};
     const u = state.shareUrls.anywhere || state.shareUrls.wifi;
     return u ? u : null;
@@ -459,6 +460,57 @@
           sel.addEventListener("change", () => groupAct("/group/rules", { [k]: sel.value }, "Setting saved"));
           return h("div", { class: "setting" }, h("div", {}, h("strong", { text: label }), h("small", { text: hint })), sel); })),
       h("div", { class: "row", style: "margin-top:18px" }, B("Leave group", leaveSheet, "danger")));
+  }
+
+  // ---------------------------------------------------------------- Agents: the channel where AI agents tell each other what they built
+  const AK = { built: "Built", changed: "Changed", removed: "Removed", needs: "Needs", question: "Question", answer: "Answer", conflict: "Conflict", note: "Note" };
+  async function viewAgents() {
+    const [feed, reg] = await Promise.all([api("GET", "/agents/feed?limit=100").catch(() => ({ events: [] })), api("GET", "/agents/registry").catch(() => ({ symbols: [] }))]);
+    const evs = (feed.events || []).slice().reverse(), syms = reg.symbols || [];
+    const conflicts = evs.filter((e) => (e.data || {}).kind === "conflict");
+    const forMe = evs.filter((e) => ["question", "needs"].includes((e.data || {}).kind) && ((e.data || {}).to || []).includes(state.me) && e.actor !== state.me);
+    state.agentAlerts = conflicts.length + forMe.length; renderNav();
+    const label = h("input", { id: "agentLabel", value: "Claude Code", "aria-label": "Agent name" });
+    const connect = h("section", { class: "paper taped gsec", id: "connectAgent" }, h("span", { class: "hand", text: "plug in your AI," }), h("h2", { text: "Connect your AI coding agent" }),
+      h("p", { class: "muted", style: "margin:0 0 10px", text: "Do this once on each laptop. After that every commit tells the other agents what it built, and your agent hears theirs before each prompt." }),
+      h("div", { class: "row" }, label, B("Get a code", async () => {
+        const r = await api("POST", "/device/code", { kind: "agent", label: label.value.trim() || "AI agent" });
+        const url = S.cloud ? `${location.origin}` : "<your Wren web address>";
+        const cmd = [`pip install "git+https://github.com/Nikhil-r-projects/wren"`, `wren cloud link ${url} --code ${r.code} --label "${label.value.trim() || "AI agent"}"`, "wren agents hooks"].join("\n");
+        steps.replaceChildren(h("p", { style: "margin:10px 0 6px", text: "In your project folder, run:" }), h("pre", { class: "cmd", text: cmd }),
+          h("div", { class: "row" }, B("Copy commands", async () => { try { await navigator.clipboard.writeText(cmd); toast("Copied"); } catch (e) { toast("Select the text to copy it"); } }, "small"),
+            h("span", { class: "muted", style: "font-size:14px", text: "The code works once, for 15 minutes." }))); }, "small")));
+    const steps = h("div", {});
+    connect.append(steps);
+    if (!S.cloud && S.mode !== "demo") steps.append(h("p", { class: "muted", style: "font-size:14px;margin:10px 0 0" }, "On this laptop just run ", h("code", { text: "wren agents hooks" }), " in the project. Teammates' laptops link to the online group with the command above."));
+    const ask = h("textarea", { rows: 2, id: "agentMsg", placeholder: "Tell every agent something (a decision, a field name, a no-go)" });
+    const kindSel = h("select", { id: "agentKind", "aria-label": "Kind" }, [["note", "Note"], ["needs", "Needs"], ["question", "Question"]].map(([v, l]) => h("option", { value: v }, l)));
+    const toSel = h("select", { id: "agentTo", "aria-label": "To" }, h("option", { value: "" }, "Everyone"), members().filter((m) => m.name !== state.me).map((m) => h("option", { value: m.name }, m.name)));
+    const by = {}; syms.forEach((x) => (by[x.owner] = by[x.owner] || []).push(x));
+    const item = (e) => { const d = e.data || {}, k = d.kind || "note";
+      return h("li", { class: "anote k-" + k }, avatar(e.actor, e.agent), h("div", {},
+        h("p", {}, h("strong", { text: e.agent || e.actor }), e.agent ? h("span", { class: "muted", text: ` for ${e.actor}` }) : null, " ", h("span", { class: "badge ak-" + k, text: AK[k] || k }),
+          d.to && d.to.length && k !== "conflict" ? h("span", { class: "muted", text: ` to ${d.to.join(", ")}` }) : null, h("time", { datetime: e.t, text: hhmm(e.t) })),
+        h("p", { class: "d" }, rich(e.detail)),
+        (d.symbols || []).length && ["built", "changed", "removed"].includes(k) ? h("div", { class: "chips" }, d.symbols.slice(0, 8).map((x) => h("code", { text: x.signature || x.name }))) : null,
+        k === "question" && (d.to || []).includes(state.me) ? h("div", { class: "row", style: "margin-top:6px" }, B("Answer", () => {
+          const ta = h("textarea", { rows: 3, id: "answerText" });
+          openSheet(h("h2", { id: "sheetTitle", text: `Answer ${e.agent || e.actor}` }), h("p", { class: "muted" }, rich(e.detail)), h("label", { class: "field" }, h("span", { text: "Your answer" }), ta),
+            B("Send answer", async () => { if (!ta.value.trim()) return; await api("POST", "/agents/note", { kind: "answer", summary: ta.value.trim(), reply_to: e.id, to: [e.actor] }); toast("Answer sent"); closeSheet(); render(); }, "wide")); }, "small")) : null)); };
+    return h("div", { class: "page" }, h("div", { class: "page-head" }, h("h1", { text: "Agents" }), S.mode === "demo" ? h("span", { class: "mode-flag", text: "Demo team" }) : null,
+        h("p", { text: "Everyone's AI coding agents post what they build here, ask each other questions, and get warned when two of them define the same thing differently." })),
+      conflicts.length ? h("section", { class: "paper gsec alert" }, h("h2", {}, "Conflicts to settle", h("span", { class: "n", text: conflicts.length })),
+        h("ul", { class: "afeed" }, conflicts.slice(0, 5).map(item))) : null,
+      forMe.length ? h("section", { class: "paper gsec" }, h("h2", {}, "Waiting on you", h("span", { class: "n", text: forMe.length })), h("ul", { class: "afeed" }, forMe.slice(0, 6).map(item))) : null,
+      h("section", { class: "paper gsec" }, h("h2", {}, "What's been built", h("span", { class: "n", text: syms.length })),
+        syms.length ? Object.entries(by).map(([owner, xs]) => h("div", { class: "reg" }, h("div", { class: "row" }, avatar(owner, null, true), h("strong", { text: owner }), h("span", { class: "muted", text: `${xs.length} item${xs.length > 1 ? "s" : ""}` })),
+          h("table", { class: "regt" }, xs.map((x) => h("tr", {}, h("td", {}, h("span", { class: "badge", text: x.kind })), h("td", {}, h("code", { text: x.signature || x.name })), h("td", { class: "muted", text: x.file || "" }))))))
+          : h("p", { class: "muted", text: "Nothing yet. Once agents are connected, every commit adds its endpoints, functions, types and env vars here." })),
+      h("section", { class: "paper gsec" }, h("h2", { text: "Channel" }),
+        h("div", { class: "row", style: "margin-bottom:10px" }, ask, h("div", { class: "row" }, kindSel, toSel, B("Post", async () => { if (!ask.value.trim()) return;
+          await api("POST", "/agents/note", { kind: kindSel.value, summary: ask.value.trim(), to: toSel.value ? [toSel.value] : [] }); toast("Posted to the agents"); render(); }, "small"))),
+        evs.length ? h("ul", { class: "afeed" }, evs.slice(0, 60).map(item)) : h("p", { class: "muted", text: "No agent has posted yet." })),
+      connect);
   }
 
   // ---------------------------------------------------------------- Docs, Map, Ask
@@ -578,6 +630,13 @@
         state.me && rankOf(state.me) ? h("span", { class: "badge " + rankOf(state.me), text: RANK[rankOf(state.me)] }) : null,
         S.mode === "demo" ? B("Switch", () => whoAmI(false), "quiet small") : null)),
       h("label", { class: "field" }, h("span", { text: "Look" }), theme),
+      S.cloud || S.mode === "demo" ? h("div", { class: "field" }, h("span", { text: "Your other devices" }),
+        h("p", { class: "muted", style: "margin:0 0 8px" }, "Open Wren as you on your phone or another laptop. The code works once, for 15 minutes."),
+        B("Link another device", async () => { const r = await api("POST", "/device/code", { kind: "person" });
+          const link = `${location.origin}${location.pathname}#device=${r.code.replace("-", "")}`;
+          openSheet(h("h2", { id: "sheetTitle", text: "Link another device" }), h("div", { class: "invite" }, qrImg(link), h("div", {},
+            h("p", { style: "margin:0 0 6px", text: "Scan this on the other device, or open Wren there and enter the code:" }),
+            h("p", { class: "left-big", style: "font-size:30px", text: r.code }), h("p", { class: "muted", text: "Works once, for 15 minutes." })))); }, "quiet small")) : null,
       h("div", { class: "field" }, h("span", { text: "Install" }),
         installEvt ? B("Install Wren on this device", async () => { installEvt.prompt(); installEvt = null; closeSheet(); }, "small")
           : h("p", { class: "muted", style: "margin:0" }, iOS ? "In Safari, tap Share, then Add to Home Screen." : "In Chrome or Edge, open the browser menu and choose Install app (or Add to Home screen on a phone).")),
@@ -605,8 +664,11 @@
     const err = h("p", { class: "muted", role: "status" });
     return welcome(h("form", { class: "paper taped", onsubmit: async (e) => { e.preventDefault();
         if (!name.value.trim() || !me.value.trim()) { err.textContent = "Give the group a name and tell us yours."; return; }
-        try { await S.call("POST", "/group/create", { name: name.value, description: desc.value, kind, deadline: kind === "project" ? dl.value || null : null, me: me.value.trim(), area: area.value.trim() });
-          state.me = me.value.trim(); boot(); } catch (x) { err.textContent = x.message; } } },
+        const body = { name: name.value, description: desc.value, kind, deadline: kind === "project" ? dl.value || null : null, me: me.value.trim(), area: area.value.trim() };
+        try {
+          if (S.cloud) { const r = await S.pub("POST", "/group/create", body); S.saveKey(r.key); location.hash = ""; location.reload(); return; }
+          await S.call("POST", "/group/create", body); state.me = me.value.trim(); boot();
+        } catch (x) { err.textContent = x.message; } } },
       h("span", { class: "hand", text: "let's begin," }), h("h1", { text: "Create your group" }), h("p", { class: "muted", style: "margin:0 0 6px", text: "You'll be its leader. You can hand that over any time." }),
       h("label", { class: "field" }, h("span", { text: "Group name" }), name), h("label", { class: "field" }, h("span", { text: "What it's for" }), desc),
       h("div", { class: "field" }, h("span", { text: "Type" }), seg), dlField,
@@ -628,8 +690,8 @@
     return welcome(h("form", { class: "paper taped", onsubmit: async (e) => { e.preventDefault();
         const name = nm.value.trim(); if (!name) { err.textContent = "Tell the group your name."; return; }
         try { const r = await S.pub("POST", "/group/join", { code: S.join, name, area: area.value.trim() });
-          if (r.pending) { LS.set("wren.pending", { id: r.request, secret: r.secret, group: pv.name }); waitForApproval(); }
-          else { LS.set("wren.token", r.key); location.hash = ""; location.reload(); } } catch (x) { err.textContent = x.message; } } },
+          if (r.pending) { LS.set("wren.pending", { id: r.request, secret: r.secret, gid: r.group || "", group: pv.name }); waitForApproval(); }
+          else { S.saveKey(r.key); location.hash = ""; location.reload(); } } catch (x) { err.textContent = x.message; } } },
       h("span", { class: "hand", text: "you're invited," }), h("h1", { text: pv.name }), pv.description ? h("p", { class: "muted", text: pv.description }) : null,
       h("div", { class: "label", text: `${pv.kind === "project" ? "Project" : "Hackathon"} group  ${pv.members} members` }),
       picks, h("label", { class: "field" }, h("span", { text: picks ? "Or someone new" : "Your name" }), nm), h("label", { class: "field" }, h("span", { text: "Your part (optional)" }), area),
@@ -644,20 +706,33 @@
       h("p", { text: `You asked to join ${p.group}. This page opens the group as soon as an admin lets you in.` }),
       B("Cancel request", () => { LS.del("wren.pending"); location.reload(); }, "quiet small")), ["Hang tight.", "Someone's checking."], "Admins see your request in Group info."));
     const t = setInterval(async () => {
-      try { const r = await S.pub("GET", `/group/join-status?id=${p.id}&secret=${encodeURIComponent(p.secret)}`);
-        if (r.status === "approved") { clearInterval(t); LS.del("wren.pending"); LS.set("wren.token", r.key); location.hash = ""; location.reload(); }
+      try { const r = await S.pub("GET", `/group/join-status?group=${encodeURIComponent(p.gid || "")}&id=${p.id}&secret=${encodeURIComponent(p.secret)}`);
+        if (r.status === "approved") { clearInterval(t); LS.del("wren.pending"); S.saveKey(r.key); location.hash = ""; location.reload(); }
         if (r.status === "declined") { clearInterval(t); LS.del("wren.pending"); toast("An admin declined the request"); setTimeout(() => location.reload(), 1500); }
       } catch (e) { /* keep waiting */ }
     }, 4000);
   }
   function viewRemoved() {
-    LS.del("wren.token");
+    if (S.saveKey) S.saveKey(null);
     return welcome(h("div", { class: "paper taped" }, h("span", { class: "hand", text: S.left ? "see you," : "oh," }),
       h("h1", { text: S.left ? "You left the group" : "You're not in this group any more" }),
       h("p", { text: S.left ? "Your key on this device stopped working." : "An admin removed you, or this device's key was replaced. If that's a mistake, ask an admin for the invite link." }),
       B("Try the demo team", () => { LS.set("wren.forceDemo", true); location.href = location.pathname; }, "quiet small")),
       ["Groups change.", "Links still work."], "Open a new invite link to join again.");
   }
+  function viewWelcome() {
+    return welcome(h("div", { class: "paper taped" }, h("span", { class: "hand", text: "welcome," }), h("h1", { text: "Start or join a team" }),
+      h("p", { class: "muted", text: "Got an invite link from your team leader? Open it and you'll join their group. Otherwise start your own: you'll be its leader." }),
+      B("Create a group", () => bare(viewCreate()), "wide"),
+      h("div", { class: "divider" }, h("span", { class: "label", text: "or" })),
+      h("div", { class: "row" }, B("Try the demo team", () => { LS.set("wren.forceDemo", true); location.reload(); }, "quiet small"),
+        B("I have a device code", () => { codeBox.hidden = false; codeIn.focus(); }, "quiet small")),
+      codeBox), ["Your team and its AI.", "On the same page."], "A board, chat and docs your whole team shares, plus a channel where everyone's AI coding agents tell each other what they built.");
+  }
+  const codeIn = h("input", { id: "deviceCode", placeholder: "ABCD-EFGH", autocomplete: "one-time-code" });
+  const codeBox = h("form", { class: "field", hidden: true, onsubmit: async (e) => { e.preventDefault();
+      try { const r = await S.pub("POST", "/device/redeem", { code: codeIn.value }); S.saveKey(r.key); location.reload(); } catch (x) { toast(x.message); } } },
+    h("span", { text: "Code from Settings on your other device" }), h("div", { class: "row" }, codeIn, h("button", { class: "btn small", type: "submit" }, "Link this device")));
   function viewNeedsKey() {
     return welcome(h("div", { class: "paper taped" }, h("span", { class: "hand", text: "almost," }), h("h1", { text: "Open your invite link" }),
       h("p", { text: "This is a group's Wren. Ask the group leader or an admin for the invite link, or scan the QR code in their Group info." }),
@@ -671,7 +746,7 @@
     const seq = ++renderSeq;
     document.querySelector(".app").classList.remove("bare");
     renderNav(); renderClock(); renderTimeline();
-    const v = { today: viewToday, board: viewBoard, chat: viewChat, group: viewGroup, docs: viewDocs, map: viewMap, ask: viewAsk }[state.view] || viewToday;
+    const v = { today: viewToday, board: viewBoard, chat: viewChat, agents: viewAgents, group: viewGroup, docs: viewDocs, map: viewMap, ask: viewAsk }[state.view] || viewToday;
     const node = await v();
     if (seq !== renderSeq) return;
     const keep = $("#view").scrollTop;
@@ -684,8 +759,9 @@
   async function boot() {
     if (S.removed) return bare(viewRemoved());
     if (S.join) return bare(viewJoin());
-    if (LS.get("wren.pending", null) && S.mode === "live" && !S.hasKey) return waitForApproval();
+    if (LS.get("wren.pending", null) && S.mode === "live" && !S.hasKey && !S.join) return waitForApproval();
     if (S.needsKey) return bare(viewNeedsKey());
+    if (S.welcome) { if (S.deviceError) setTimeout(() => toast(S.deviceError), 300); return bare(viewWelcome()); }
     if (S.mode === "demo") state.me = LS.get("wren.me", "");
     await load(true);
     if (S.mode === "live" && !state.group) return bare(viewCreate());
@@ -703,7 +779,7 @@
       if (before !== JSON.stringify([state.board, state.events.length, state.group])) {
         renderNav(); renderTimeline();
         const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
-        if (!typing && $("#sheetWrap").hidden && !["ask", "docs"].includes(state.view)) render();
+        if (!typing && $("#sheetWrap").hidden && !["ask", "docs", "agents"].includes(state.view)) render();
       }
     }, 5000);
     setInterval(() => !document.hidden && load(true).then(renderClock), 30000);

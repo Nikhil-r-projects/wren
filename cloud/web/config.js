@@ -1,0 +1,1 @@
+window.WREN_CONFIG = {"api": "https://oykyjpcgxkddlppndobg.supabase.co/functions/v1/wren"};

@@ -101,9 +101,27 @@
       rules: { edit_info: "admins", add_members: "admins", send_general: "all", create_tasks: "all", approve_joins: "on", ask_wren: "all" },
       invite: "demo-invite-link", requests: [{ id: "r1", name: "Meer", area: "hardware", t: joined(9) }],
     };
+    const an = (minsAgo, actor, agent, kind, detail, symbols, to) => ({ ...ev(minsAgo, actor, "agent", null, detail, agent, "agents"), data: { kind, symbols: symbols || [], files: [...new Set((symbols || []).map((x) => x.file).filter(Boolean))], to: to || [] } });
+    const S1 = { kind: "endpoint", name: "POST /api/reports", signature: "POST /api/reports", file: "backend/app/main.py" };
+    const S2 = { kind: "function", name: "create_report", signature: "create_report(body: ReportCreate) -> Report", file: "backend/app/main.py" };
+    const S3 = { kind: "type", name: "ReportCreate", signature: "ReportCreate(BaseModel): title, description, lat, lng", file: "backend/app/schemas.py" };
+    const S4 = { kind: "function", name: "createReport", signature: "createReport(input: ReportCreate) -> Promise<Report>", file: "frontend/src/api/client.ts" };
+    const S5 = { kind: "function", name: "predict", signature: "predict(text: str, image_url: str | None = None) -> dict", file: "ml/predict.py" };
+    const S6 = { kind: "env", name: "PHOTO_BUCKET", signature: null, file: "backend/app/storage.py" };
+    activity.push(
+      an(240, "Nikhil", "Claude Code", "note", "Claude Code joined the agent channel for Nikhil"),
+      an(200, "Nikhil", "Claude Code", "built", "Built endpoint `POST /api/reports`, function `create_report(body: ReportCreate) -> Report`, type `ReportCreate` (stub every route).", [S1, S2, S3]),
+      an(150, "Malay", "Codex", "built", "Built function `createReport(input: ReportCreate) -> Promise<Report>` (client.ts with all four functions).", [S4]),
+      an(120, "Farhan", null, "built", "Built function `predict(text: str, image_url: str | None = None) -> dict` (stub first).", [S5]),
+      an(58, "Malay", "Codex", "needs", "Need `POST /api/reports/{id}/photos` taking a multipart `file` and returning `{id, url}` for the photo picker.", [], ["Nikhil"]),
+      an(40, "Nikhil", "Claude Code", "built", "Built env `PHOTO_BUCKET` (photo storage).", [S6]),
+      an(31, "Farhan", null, "question", "Does create_report send the photo URL to predict(), or only the text?", [], ["Nikhil"]),
+      an(25, "Malay", "Codex", "built", "Built function `predict(text: string) -> Promise<Score>` (wrapper for the score badge).", [{ kind: "function", name: "predict", signature: "predict(text: string) -> Promise<Score>", file: "frontend/src/api/predict.ts" }]),
+      an(25, "Malay", "Codex", "conflict", "Conflict on function predict: Farhan has `predict(text: str, image_url: str | None = None) -> dict` in ml/predict.py, Malay has `predict(text: string) -> Promise<Score>`. Agree on one before merging.", [{ kind: "function", name: "predict" }], ["Farhan", "Malay"]));
+    const registry = [S1, S2, S3].map((x) => ({ ...x, owner: "Nikhil", agent: "Claude Code" })).concat([{ ...S4, owner: "Malay", agent: "Codex" }, { ...S5, owner: "Farhan", agent: null }, { ...S6, owner: "Nikhil", agent: "Claude Code" }]);
     activity.unshift(ev(560, "Nikhil", "group", null, "created the group \u201cJalSentinel\u201d", null, "general"),
       ev(555, "Nikhil", "group", null, "made Malay an admin", null, "general"));
-    return { plan, tasks, activity, hack, group };
+    return { plan, tasks, activity, hack, group, registry };
   }
 
   function fmt(sec) { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
@@ -129,7 +147,7 @@
     const log = (actor, verb, task, detail, channel) => { const e = { t: iso(Date.now()), actor: actor || "someone", verb };
       if (task) e.task = task; if (channel) e.channel = channel.replace(/^#/, ""); if (detail) e.detail = String(detail).slice(0, 500);
       st.activity.push(e); save(); return e; };
-    if (!st.group) { const fresh = seed(); st.group = fresh.group; save(); }
+    if (!st.group || !st.registry) { st = seed(); save(); }
     const need = (ok, msg) => { if (!ok) { const e = new Error(msg); e.status = 403; throw e; } };
     const mem = (n) => st.group.members.find((m) => m.name.toLowerCase() === String(n || "").toLowerCase());
     const rank = (n) => (mem(n) || {}).rank;
@@ -171,12 +189,17 @@
       "GET /team/board": () => { const c = { todo: [], doing: [], review: [], done: [] };
         for (const [o, t] of all()) c[t.status || "todo"].push({ id: t.id, owner: o, do: t.do, due: t.due, claimed_by: t.claimed_by || null, agent: t.agent || null });
         return c; },
-      "GET /team/activity": (q) => { let e = st.activity.slice().sort((a, b) => (a.t < b.t ? -1 : 1));
+      "GET /team/activity": (q) => { let e = st.activity.filter((x) => x.channel !== "agents" || q.channel === "agents").slice().sort((a, b) => (a.t < b.t ? -1 : 1));
         if (q.channel) e = e.filter((x) => x.channel === q.channel); return { events: e.slice(-(+q.limit || 40)) }; },
       "GET /team/docs": () => ({ docs: docs().map(({ text, ...d }) => d) }),
       "GET /team/doc": (q) => { const d = docs().find((x) => x.path === q.path); if (!d) throw new Error("No such doc"); return { path: d.path, text: d.text }; },
       "GET /connect": () => ({ urls: {} }),
       "GET /group": (q) => ({ group: groupView(q.me) }),
+      "GET /agents/feed": () => ({ events: st.activity.filter((e) => e.channel === "agents").slice(-100) }),
+      "GET /agents/registry": () => ({ symbols: st.registry || [] }),
+      "POST /agents/note": (b) => { need(String(b.summary || "").trim(), "Say what the note is about."); const e = log(b.me, "agent", null, b.summary, "agents");
+        e.data = { kind: b.kind || "note", symbols: [], files: [], to: b.to || [], reply_to: b.reply_to || null }; return { id: st.activity.length, conflicts: [] }; },
+      "POST /device/code": (b) => ({ code: "DEMO-" + Math.random().toString(36).slice(2, 6).toUpperCase(), kind: b.kind || "person", expires_in: 900 }),
       "POST /group/update": (b) => { need(can(b.me, "edit_info"), "Only admins can change the group's info.");
         if (b.name != null && b.name.trim() && b.name !== st.group.name) { st.group.name = b.name.trim().slice(0, 60); sysmsg(b.me, `changed the group name to \u201c${st.group.name}\u201d`); }
         if (b.description != null && b.description !== st.group.description) { st.group.description = b.description.slice(0, 500); sysmsg(b.me, "changed the group description"); }
@@ -262,23 +285,45 @@
   }
 
   // ------------------------------------------------------------------ live backend
-  function Live(token) {
+  function Live(token, base) {
+    base = base || "";
     const req = async (method, path, body, key) => {
-      const r = await fetch(path, { method, headers: { "Content-Type": "application/json", ...(key ? { "X-Wren-Token": key } : {}) },
+      const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...(key ? { "X-Wren-Token": key } : {}) },
         body: method === "GET" ? undefined : JSON.stringify(body || {}) });
       const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
       if (!r.ok) { const e = new Error(j.error || `Wren answered ${r.status}`); e.status = r.status; throw e; }
       return j;
     };
     return {
-      mode: "live", member: token.startsWith("wm_"), hasKey: !!token,
+      mode: "live", member: /^w[ma]_/.test(token), hasKey: !!token, cloud: !!base,
       call: (method, path, body) => req(method, path, body, token),
       pub: (method, path, body) => req(method, path, body, null),
     };
   }
 
+  const CLOUD = window.WREN_CONFIG && window.WREN_CONFIG.api;
+  const KEY = CLOUD ? "wren.cloud.key" : "wren.token";
+  function saveKey(k) { if (k) LS.set(KEY, k); else LS.del(KEY); }
+
   async function connect() {
     const h = new URLSearchParams(location.hash.slice(1));
+    if (CLOUD && location.protocol !== "file:") {
+      // Hosted: the Wren API lives on Supabase; each person's key is kept in this browser.
+      const join = h.get("join"), device = h.get("device");
+      if (join || device) { try { history.replaceState(null, "", location.pathname); } catch (e) { /* sandboxed */ } }
+      if (LS.get("wren.forceDemo", false) && !join && !device) return Demo();
+      const token = LS.get(KEY, "");
+      const live = Live(join ? "" : token, CLOUD);
+      live.saveKey = saveKey;
+      if (device) {
+        try { const r = await live.pub("POST", "/device/redeem", { code: device }); saveKey(r.key); return connect(); }
+        catch (e) { live.deviceError = e.message; }
+      }
+      if (join) { live.join = join; return live; }
+      if (!token) { live.welcome = true; return live; }
+      try { await live.call("GET", "/team/plan"); } catch (e) { if (e.status === 401) live.removed = true; else live.offline = e.message; }
+      return live;
+    }
     const join = h.get("join");
     if (h.get("t") || join) { if (h.get("t")) LS.set("wren.token", h.get("t")); try { history.replaceState(null, "", location.pathname); } catch (e) { /* sandboxed */ } }
     const token = LS.get("wren.token", "");
@@ -287,11 +332,12 @@
     try { up = (await fetch("/health", { cache: "no-store" })).ok; } catch (e) { /* no engine here */ }
     if (!up) return Demo();
     const live = Live(join ? "" : token);
+    live.saveKey = saveKey;
     if (join) { live.join = join; return live; }
     if (!token) { live.needsKey = true; return live; }
     try { await live.call("GET", "/team/plan"); } catch (e) { if (e.status === 401) live.removed = true; }
     return live;
   }
 
-  window.WrenStore = { connect, LS, STATUSES, Live };
+  window.WrenStore = { connect, LS, STATUSES, Live, saveKey, CLOUD };
 })();

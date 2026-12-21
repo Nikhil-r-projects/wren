@@ -375,6 +375,89 @@ def cmd_group(a):
         raise SystemExit(f"wren: {e}")
 
 
+def cmd_cloud(a):
+    """Link this project to a Wren group hosted online."""
+    from wren import cloud
+    try:
+        if a.action == "link":
+            if not a.text or not a.code:
+                raise SystemExit("usage: wren cloud link https://<your-wren>.vercel.app --code ABCD-EFGH [--label \"Claude Code\"]\n"
+                                 "       (get the code in the web app: Settings > Connect an AI agent, or Use on another device)")
+            c = cloud.link(a.project, a.text[0], a.code, a.label)
+            who = f"{c['label']} for {c['name']}" if c["kind"] == "agent" else c["name"]
+            print(f"{OK} Linked to {ACC(c.get('group_name') or c['group'])} as {who}. Key saved in .wren/cloud.json (git-ignored).")
+            print(DIM("   Next: wren agents hooks   (so commits are announced and your agent hears from the others)"))
+        elif a.action == "status":
+            c = cloud.load(a.project)
+            if not c:
+                print("Not linked. wren cloud link <web app address> --code <code>")
+                return
+            g = cloud.client(a.project).call("GET", "/group")["group"]
+            print(f"{OK} {g['name']}: you are {c['name']} ({g['my_rank']}){', as ' + c['label'] if c.get('label') else ''}. {len(g['members'])} members.")
+        elif a.action == "push":
+            r = cloud.push(a.project)
+            print(f"{OK} Sent {r.get('docs', 0)} docs" + (" and the team contract" if not r.get("note") else "") + " to the online group.")
+            if r.get("note"):
+                print(DIM(f"   Contract not sent: {r['note']}"))
+        elif a.action == "unlink":
+            print(OK if cloud.unlink(a.project) else "Not linked.")
+    except cloud.CloudError as e:
+        raise SystemExit(f"wren: {e}")
+
+
+def cmd_agents(a):
+    """The agent channel: what teammates' AI agents built, needed and asked."""
+    from wren import agentbus, cloud
+    r = a.project
+    try:
+        if a.action == "publish":
+            out = agentbus.publish(r)
+            if not a.quiet:
+                if not out:
+                    print("Nothing new to publish.")
+                elif not out["sent"]:
+                    print(DIM(f"No new endpoints, functions or types in {len(out['files'])} changed file(s); nothing sent."))
+                for res in (out or {}).get("sent", []):
+                    print(f"{OK} Told the team's agents" + (f" — {len(res.get('conflicts', []))} conflict(s)!" if res.get("conflicts") else "."))
+                    for c in res.get("conflicts", []):
+                        print(f"   {ACC('conflict')} {c['kind']} {c['name']}: {c['theirs_owner']} has `{c['theirs']}`, you have `{c['ours']}`")
+        elif a.action == "inbox":
+            res = agentbus.inbox(r, mark=not a.peek, everything=a.all)
+            text = agentbus.render(res.get("events", []), hook=a.hook)
+            if text:
+                print(text)
+            elif not a.hook:
+                print("Nothing new from your teammates' agents.")
+        elif a.action == "note":
+            syms = []
+            for spec in a.symbol or []:  # kind:name[:signature]
+                k, _, rest = spec.partition(":")
+                n, _, sig = rest.partition(":")
+                syms.append({"kind": k, "name": n, "signature": sig or None})
+            res = agentbus.note(r, " ".join(a.text), a.kind or ("built" if syms else "note"), syms, a.file, a.to.split(",") if a.to else None)
+            print(f"{OK} Posted #{res.get('id')}" + (f" — {len(res['conflicts'])} conflict(s)" if res.get("conflicts") else ""))
+        elif a.action == "ask":
+            if len(a.text) < 2:
+                raise SystemExit('usage: wren agents ask <teammate> "question"')
+            res = agentbus.ask(r, a.text[0], " ".join(a.text[1:]))
+            print(f"{OK} Asked {a.text[0]}'s agent (#{res.get('id')}). Their answer shows up in your inbox.")
+        elif a.action == "answer":
+            if len(a.text) < 2:
+                raise SystemExit('usage: wren agents answer <note id> "answer"')
+            agentbus.answer(r, int(a.text[0]), " ".join(a.text[1:]))
+            print(f"{OK} Answered #{a.text[0]}.")
+        elif a.action == "registry":
+            print(agentbus.render_registry(agentbus.registry(r, a.text[0] if a.text else None)))
+        elif a.action == "hooks":
+            for f in agentbus.install_hooks(r):
+                print(f"{OK} {f}")
+            print(DIM("   Commits now announce what they built; Claude Code hears teammates' agents before each prompt."))
+    except cloud.CloudError as e:
+        if a.action in ("publish", "inbox") and (a.quiet or a.hook):
+            return  # never break a commit or a prompt because the network is down
+        raise SystemExit(f"wren: {e}")
+
+
 def cmd_mcp(a):
     from wren.mcp import serve_stdio
     serve_stdio(a.project)
@@ -735,6 +818,24 @@ def main(argv=None) -> int:
     s = sub.add_parser("reality", help="real-world constraints for a topic")
     s.add_argument("query", nargs="*")
     s.set_defaults(fn=cmd_reality)
+    s = sub.add_parser("cloud", help="link this project to your team's Wren web app (online)")
+    s.add_argument("action", choices=["link", "status", "push", "unlink"])
+    s.add_argument("text", nargs="*")
+    s.add_argument("--code", help="one-time code from the web app (Settings)")
+    s.add_argument("--label", help='name of the AI agent using this link, e.g. "Claude Code"')
+    s.set_defaults(fn=cmd_cloud)
+    s = sub.add_parser("agents", help="agent channel: what teammates' AI agents built, need and ask")
+    s.add_argument("action", choices=["publish", "inbox", "note", "ask", "answer", "registry", "hooks"])
+    s.add_argument("text", nargs="*")
+    s.add_argument("--kind", choices=["built", "changed", "removed", "needs", "question", "answer", "note"])
+    s.add_argument("--symbol", action="append", help="kind:name[:signature], e.g. endpoint:'POST /api/photos':'POST /api/photos'")
+    s.add_argument("--file", action="append")
+    s.add_argument("--to", help="comma list of teammates")
+    s.add_argument("--hook", action="store_true", help="inbox: format for an AI agent's context; silent when empty")
+    s.add_argument("--all", action="store_true", help="inbox: recent notes, not only new ones")
+    s.add_argument("--peek", action="store_true", help="inbox: don't mark as read")
+    s.add_argument("--quiet", action="store_true")
+    s.set_defaults(fn=cmd_agents)
     s = sub.add_parser("group", help="your team's group: leader, admins, invites (like a WhatsApp group)")
     s.add_argument("action", choices=["create", "info", "invite", "add", "admin", "unadmin", "leader", "remove", "leave", "rules"])
     s.add_argument("text", nargs="*")

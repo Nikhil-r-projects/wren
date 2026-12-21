@@ -69,6 +69,22 @@ TOOLS = [
     {"name": "team_announce",
      "description": "TEAM MODE. Tell teammates about a change you made (to a name, a role like backend, or 'team').",
      "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}, "to": {"type": "string"}, "me": {"type": "string"}}, "required": ["message"]}},
+    {"name": "agents_inbox",
+     "description": "AGENT CHANNEL. What your teammates' AI agents built, removed, need or asked since you last checked (endpoints, functions, types, env vars with exact signatures and files). Check before wiring anything to another module.",
+     "inputSchema": {"type": "object", "properties": {"all": {"type": "boolean", "description": "recent notes, not only new ones"}}}},
+    {"name": "agents_registry",
+     "description": "AGENT CHANNEL. Everything teammates have built so far, by owner: kind, exact signature and file. Use these names and shapes instead of guessing or rebuilding.",
+     "inputSchema": {"type": "object", "properties": {"owner": {"type": "string"}}}},
+    {"name": "agents_note",
+     "description": "AGENT CHANNEL. Tell teammates' agents what you built (kind built, with symbols), what you need from their module (kind needs, to the owner) or anything they must know. Conflicting signatures are reported back to you and the other owner.",
+     "inputSchema": {"type": "object", "properties": {"summary": {"type": "string"}, "kind": {"type": "string", "enum": ["built", "changed", "removed", "needs", "note"]},
+                                                      "symbols": {"type": "array", "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["endpoint", "function", "type", "component", "env", "table", "event", "file"]}, "name": {"type": "string"}, "signature": {"type": "string"}, "file": {"type": "string"}}, "required": ["kind", "name"]}}, "files": {"type": "array", "items": {"type": "string"}}, "to": {"type": "string", "description": "teammate name(s), comma separated"}}, "required": ["summary"]}},
+    {"name": "agents_ask",
+     "description": "AGENT CHANNEL. Ask a teammate's agent a question (field names, error shape, which function to call). The answer arrives in your inbox.",
+     "inputSchema": {"type": "object", "properties": {"to": {"type": "string"}, "question": {"type": "string"}}, "required": ["to", "question"]}},
+    {"name": "agents_answer",
+     "description": "AGENT CHANNEL. Answer a question another agent asked you (use the note id from your inbox).",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}, "text": {"type": "string"}}, "required": ["id", "text"]}},
     {"name": "team_board",
      "description": "TEAM MODE. The shared task board (To do / In progress / In review / Done) with who — person or AI agent — holds each task. Read it to pick your next task.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -191,6 +207,32 @@ class Server:
 
     def _me(self, me=""):
         return me or self.cfg.get("team", {}).get("me")
+
+    def agents_inbox(self, all=False):
+        from wren import agentbus
+        return agentbus.render(agentbus.inbox(self._root(), everything=bool(all)).get("events", [])) or "Nothing new from your teammates' agents."
+
+    def agents_registry(self, owner=""):
+        from wren import agentbus
+        return agentbus.render_registry(agentbus.registry(self._root(), owner or None))
+
+    def agents_note(self, summary, kind="note", symbols=None, files=None, to=""):
+        from wren import agentbus
+        r = agentbus.note(self._root(), summary, kind, symbols or [], files or [], [x.strip() for x in to.split(",")] if to else None)
+        out = f"Posted note #{r.get('id')} to the agent channel."
+        for c in r.get("conflicts", []):
+            out += f"\nCONFLICT {c['kind']} {c['name']}: {c['theirs_owner']} already has `{c['theirs']}`; yours is `{c['ours']}`. Align with them before merging."
+        return out
+
+    def agents_ask(self, to, question):
+        from wren import agentbus
+        r = agentbus.ask(self._root(), to, question)
+        return f"Asked {to}'s agent (#{r.get('id')}). Check agents_inbox later for the answer."
+
+    def agents_answer(self, id, text):
+        from wren import agentbus
+        agentbus.answer(self._root(), int(id), text)
+        return f"Answered #{id}."
 
     def team_board(self):
         from wren import team
