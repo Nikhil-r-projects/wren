@@ -53,6 +53,9 @@
   };
   const icon = (n) => s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: ICONS[n], fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linejoin": "round", "stroke-linecap": "round" }));
 
+  // Show unexpected errors instead of a blank screen, so people can tell us what broke.
+  window.addEventListener("error", (e) => toast(`Something broke: ${e.message}`));
+  window.addEventListener("unhandledrejection", (e) => { const m = e.reason && (e.reason.message || String(e.reason)); if (m && !(e.reason && e.reason.status)) toast(`Something broke: ${m}`); });
   let toastTimer;
   function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 2800); }
   async function api(method, path, body) {
