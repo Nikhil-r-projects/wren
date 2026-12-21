@@ -479,7 +479,8 @@
       h("div", { class: "row" }, label, B("Get a code", async () => {
         const r = await api("POST", "/device/code", { kind: "agent", label: label.value.trim() || "AI agent" });
         const url = S.cloud ? `${location.origin}` : "<your Wren web address>";
-        const cmd = [`pip install "git+https://github.com/Nikhil-r-projects/wren"`, `wren cloud link ${url} --code ${r.code} --label "${label.value.trim() || "AI agent"}"`, "wren agents hooks"].join("\n");
+        const pkg = (window.WREN_CONFIG && window.WREN_CONFIG.install) || "git+https://github.com/Nikhil-r-projects/wren";
+        const cmd = [`pip install "${pkg}"`, `wren cloud link ${url} --code ${r.code} --label "${label.value.trim() || "AI agent"}"`, "wren agents hooks"].join("\n");
         steps.replaceChildren(h("p", { style: "margin:10px 0 6px", text: "In your project folder, run:" }), h("pre", { class: "cmd", text: cmd }),
           h("div", { class: "row" }, B("Copy commands", async () => { try { await navigator.clipboard.writeText(cmd); toast("Copied"); } catch (e) { toast("Select the text to copy it"); } }, "small"),
             h("span", { class: "muted", style: "font-size:14px", text: "The code works once, for 15 minutes." }))); }, "small")));
@@ -766,6 +767,8 @@
     if (S.needsKey) return bare(viewNeedsKey());
     if (S.welcome) { if (S.deviceError) setTimeout(() => toast(S.deviceError), 300); return bare(viewWelcome()); }
     if (S.mode === "demo") state.me = LS.get("wren.me", "");
+    if (!started && S.mode === "live") $("#view").replaceChildren(h("div", { class: "page" }, h("div", { class: "paper taped next", role: "status" },
+      h("span", { class: "hand", text: "one moment," }), h("h3", { text: "Opening your group" }), h("p", { class: "muted", text: "The first load after a quiet spell can take a few seconds." }))));
     await load(true);
     if (S.mode === "live" && !state.group) return bare(viewCreate());
     if (S.mode === "live" && state.group && !state.group.my_rank) { S.removed = true; return bare(viewRemoved()); }

@@ -20,7 +20,10 @@ def build(api: str, out: Path) -> Path:
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(ROOT / "wren" / "data" / "app", out)
-    (out / "config.js").write_text(f"window.WREN_CONFIG = {json.dumps({'api': api})};\n", encoding="utf-8")
+    import subprocess
+    branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    install = "git+https://github.com/Nikhil-r-projects/wren" + (f"@{branch}" if branch and branch not in ("main", "HEAD") else "")
+    (out / "config.js").write_text(f"window.WREN_CONFIG = {json.dumps({'api': api, 'install': install})};\n", encoding="utf-8")
     (out / "config.json").write_text(json.dumps({"api": api, "app": "wren"}) + "\n", encoding="utf-8")
     csp = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
            f"connect-src 'self' {origin}; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
