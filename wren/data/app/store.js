@@ -88,7 +88,22 @@
     const hack = { start: start / 1000, end: (start + 24 * HOUR) / 1000, hours: 24,
       plan: [["0–2h", "Lock the idea and the contract"], ["2–6h", "Skeleton end to end on mocks"], ["6–12h", "Build the core flow"],
              ["12–16h", "Real data, real model"], ["16–20h", "Polish the demo path"], ["20–23h", "Pitch and rehearse"], ["23–24h", "Submit"]] };
-    return { plan, tasks, activity, hack };
+    const joined = (h) => new Date(start + h * HOUR).toISOString().replace(/\.\d+Z$/, "Z");
+    const group = {
+      id: "demo", name: "JalSentinel", description: "Smart India Hackathon team. Villagers report unsafe water; the panchayat acts the same day.",
+      kind: "hackathon", deadline: null, created: joined(0), created_by: "Nikhil",
+      members: [
+        { name: "Nikhil", rank: "leader", area: "backend", joined: joined(0), linked: true },
+        { name: "Malay", rank: "admin", area: "frontend", joined: joined(0.1), linked: true },
+        { name: "Farhan", rank: "member", area: "ml", joined: joined(0.2), linked: true },
+        { name: "Kushal", rank: "member", area: "pitch", joined: joined(0.3), linked: false },
+      ],
+      rules: { edit_info: "admins", add_members: "admins", send_general: "all", create_tasks: "all", approve_joins: "on", ask_wren: "all" },
+      invite: "demo-invite-link", requests: [{ id: "r1", name: "Meer", area: "hardware", t: joined(9) }],
+    };
+    activity.unshift(ev(560, "Nikhil", "group", null, "created the group \u201cJalSentinel\u201d", null, "general"),
+      ev(555, "Nikhil", "group", null, "made Malay an admin", null, "general"));
+    return { plan, tasks, activity, hack, group };
   }
 
   function fmt(sec) { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
@@ -114,6 +129,26 @@
     const log = (actor, verb, task, detail, channel) => { const e = { t: iso(Date.now()), actor: actor || "someone", verb };
       if (task) e.task = task; if (channel) e.channel = channel.replace(/^#/, ""); if (detail) e.detail = String(detail).slice(0, 500);
       st.activity.push(e); save(); return e; };
+    if (!st.group) { const fresh = seed(); st.group = fresh.group; save(); }
+    const need = (ok, msg) => { if (!ok) { const e = new Error(msg); e.status = 403; throw e; } };
+    const mem = (n) => st.group.members.find((m) => m.name.toLowerCase() === String(n || "").toLowerCase());
+    const rank = (n) => (mem(n) || {}).rank;
+    const isAdmin = (n) => rank(n) === "leader" || rank(n) === "admin";
+    const can = (n, a) => { if (!mem(n)) return false; const r = st.group.rules[a]; if (a === "approve_joins") return isAdmin(n); if (r === "off") return false; return r === "all" || isAdmin(n); };
+    const sysmsg = (actor, text) => log(actor, "group", null, text, "general");
+    const addMember = (n, area, by) => { st.group.members.push({ name: n, rank: "member", area: area || "", joined: new Date().toISOString(), linked: false, added_by: by }); st.tasks[n] = st.tasks[n] || []; };
+    const drop = (n) => { st.group.members = st.group.members.filter((m) => m.name !== n);
+      for (const [, t] of all()) if (t.claimed_by === n && (t.status === "doing" || t.status === "review")) { t.status = "todo"; delete t.claimed_by; delete t.agent; } };
+    const RULE_TEXT = {
+      edit_info: { admins: "allowed only admins to edit group info", all: "allowed everyone to edit group info" },
+      add_members: { admins: "allowed only admins to add members", all: "allowed everyone to add members" },
+      send_general: { admins: "allowed only admins to send messages in #general", all: "allowed everyone to send messages in #general" },
+      create_tasks: { admins: "allowed only admins to create tasks", all: "allowed everyone to create tasks" },
+      approve_joins: { on: "turned on admin approval for new members", off: "turned off admin approval for new members" },
+      ask_wren: { all: "let everyone use Ask Wren", admins: "allowed only admins to use Ask Wren", off: "turned off Ask Wren for the group" } };
+    const groupView = (me) => { const g = st.group; const out = { ...g, leader: (g.members.find((m) => m.rank === "leader") || {}).name, me, my_rank: rank(me),
+        can: Object.fromEntries(["edit_info", "add_members", "send_general", "create_tasks", "approve_joins", "ask_wren"].map((a) => [a, can(me, a)])) };
+      out.requests = isAdmin(me) ? g.requests : []; if (!out.can.add_members) delete out.invite; return JSON.parse(JSON.stringify(out)); };
     const docs = () => {
       const p = st.plan;
       const team = `# Team plan — ${p.idea}\n\n## Who owns what\n| Module | Owner | Paths | Does |\n|---|---|---|---|\n` +
@@ -132,7 +167,7 @@
     };
     const routes = {
       "GET /status": () => ({ project: { name: "jalsentinel" }, brain: "demo", hack: hackStatus(st.hack) }),
-      "GET /team/plan": () => ({ ...st.plan, hack: hackStatus(st.hack), me: null }),
+      "GET /team/plan": (q) => ({ ...st.plan, members: st.group.members.map((m) => ({ name: m.name, role: m.area })), hack: hackStatus(st.hack), me: null, group: groupView(q.me), who: "demo" }),
       "GET /team/board": () => { const c = { todo: [], doing: [], review: [], done: [] };
         for (const [o, t] of all()) c[t.status || "todo"].push({ id: t.id, owner: o, do: t.do, due: t.due, claimed_by: t.claimed_by || null, agent: t.agent || null });
         return c; },
@@ -141,6 +176,55 @@
       "GET /team/docs": () => ({ docs: docs().map(({ text, ...d }) => d) }),
       "GET /team/doc": (q) => { const d = docs().find((x) => x.path === q.path); if (!d) throw new Error("No such doc"); return { path: d.path, text: d.text }; },
       "GET /connect": () => ({ urls: {} }),
+      "GET /group": (q) => ({ group: groupView(q.me) }),
+      "POST /group/update": (b) => { need(can(b.me, "edit_info"), "Only admins can change the group's info.");
+        if (b.name != null && b.name.trim() && b.name !== st.group.name) { st.group.name = b.name.trim().slice(0, 60); sysmsg(b.me, `changed the group name to \u201c${st.group.name}\u201d`); }
+        if (b.description != null && b.description !== st.group.description) { st.group.description = b.description.slice(0, 500); sysmsg(b.me, "changed the group description"); }
+        if (b.kind && b.kind !== st.group.kind) { st.group.kind = b.kind; sysmsg(b.me, `made this a ${b.kind} group`); }
+        if (b.deadline !== undefined && b.deadline !== "" && (b.deadline || null) !== st.group.deadline) { st.group.deadline = b.deadline || null; sysmsg(b.me, st.group.deadline ? `set the deadline to ${st.group.deadline}` : "removed the deadline"); }
+        save(); return { group: groupView(b.me) }; },
+      "POST /group/rules": (b) => { need(isAdmin(b.me), "Only admins can change group settings.");
+        for (const [k, v] of Object.entries(b)) if (k in RULE_TEXT && st.group.rules[k] !== v) { st.group.rules[k] = v; sysmsg(b.me, RULE_TEXT[k][v]); }
+        save(); return { group: groupView(b.me) }; },
+      "POST /group/invite": (b) => { need(can(b.me, "add_members"), "Only admins can share the invite link.");
+        if (b.action === "reset") { st.group.invite = "demo-" + Math.random().toString(36).slice(2, 10); sysmsg(b.me, "reset the invite link"); }
+        if (b.action === "revoke") { st.group.invite = null; sysmsg(b.me, "turned off the invite link"); }
+        if (b.action === "create" && !st.group.invite) st.group.invite = "demo-" + Math.random().toString(36).slice(2, 10);
+        save(); return { group: groupView(b.me) }; },
+      "POST /group/request": (b) => { need(isAdmin(b.me), "Only admins can approve new members.");
+        const q = st.group.requests.find((x) => x.id === b.id); need(q, "That request was already handled.");
+        st.group.requests = st.group.requests.filter((x) => x !== q);
+        if (b.approve) { addMember(q.name, q.area, b.me); sysmsg(q.name, `joined (approved by ${b.me})`); }
+        else sysmsg(b.me, `declined ${q.name}'s request to join`);
+        save(); return { group: groupView(b.me) }; },
+      "POST /group/add": (b) => { need(can(b.me, "add_members"), "Only admins can add members."); const n = String(b.name || "").trim();
+        need(n && n.length <= 40, "Names are 1 to 40 characters."); need(!mem(n), `${n} is already in the group.`);
+        addMember(n, b.area || "", b.me); sysmsg(b.me, `added ${n}`); save(); return { group: groupView(b.me) }; },
+      "POST /group/admin": (b) => { const m = mem(b.name); need(m, `${b.name} isn't in the group.`);
+        if (b.make !== false) { need(isAdmin(b.me), "Only admins can make someone an admin."); need(m.rank === "member", `${m.name} is already ${m.rank === "leader" ? "the leader" : "an admin"}.`); m.rank = "admin"; sysmsg(b.me, `made ${m.name} an admin`); }
+        else { need(m.rank === "admin", `${m.name} isn't an admin.`); need(rank(b.me) === "leader" || b.me === m.name, "Only the leader can dismiss an admin.");
+          m.rank = "member"; sysmsg(b.me, b.me === m.name ? "stepped down as admin" : `dismissed ${m.name} as admin`); }
+        save(); return { group: groupView(b.me) }; },
+      "POST /group/leader": (b) => { need(rank(b.me) === "leader", "Only the leader can hand over leadership."); const m = mem(b.name); need(m, `${b.name} isn't in the group.`);
+        need(m.rank !== "leader", "You're already the leader."); mem(b.me).rank = "admin"; m.rank = "leader"; sysmsg(b.me, `made ${m.name} the group leader`);
+        save(); return { group: groupView(b.me) }; },
+      "POST /group/remove": (b) => { const m = mem(b.name); need(m, `${b.name} isn't in the group.`); need(b.me !== m.name, "To leave, use Leave group.");
+        need(isAdmin(b.me), "Only admins can remove members."); need(m.rank !== "leader", "Nobody can remove the leader. The leader can hand over leadership first.");
+        need(m.rank !== "admin" || rank(b.me) === "leader", "Only the leader can remove an admin.");
+        drop(m.name); sysmsg(b.me, `removed ${m.name}`); save(); return { group: groupView(b.me) }; },
+      "POST /group/leave": (b) => { const m = mem(b.me); need(m, "You're not in this group."); need(st.group.members.length > 1, "You're the only member. Add someone before leaving.");
+        if (m.rank === "leader") { const rest = st.group.members.filter((x) => x !== m).sort((x, y) => (x.joined < y.joined ? -1 : 1));
+          const nxt = (b.new_leader && mem(b.new_leader)) || rest.find((x) => x.rank === "admin") || rest[0]; nxt.rank = "leader"; sysmsg(m.name, `left and made ${nxt.name} the group leader`); }
+        else sysmsg(m.name, "left");
+        drop(m.name); save(); return { left: true }; },
+      "POST /team/task": (b) => { need(can(b.me, "create_tasks"), "Only admins can create tasks in this group."); need(String(b.text || "").trim(), "Say what the task is.");
+        const owner = b.owner || b.me; const n = 1 + Math.max(0, ...all().map(([, t]) => (/^t-\d+$/.test(t.id) ? +t.id.slice(2) : 0)));
+        const t = { id: `t-${n}`, due: b.due || "no date", do: String(b.text).trim().slice(0, 600), status: "todo", done: false, created_by: b.me };
+        (st.tasks[owner] = st.tasks[owner] || []).push(t); log(b.me, "created", t.id, t.do.slice(0, 120) + (owner !== b.me ? ` (for ${owner})` : "")); return { task: t, owner }; },
+      "POST /team/task/assign": (b) => { const [o, t] = find(b.task_id); need(isAdmin(b.me) || o === b.me, "Only admins (or the task's owner) can do that.");
+        st.tasks[o] = st.tasks[o].filter((x) => x !== t); (st.tasks[b.owner] = st.tasks[b.owner] || []).push(t); log(b.me, "assigned", t.id, `to ${b.owner}`); return { task: t, owner: b.owner }; },
+      "POST /team/task/delete": (b) => { const [o, t] = find(b.task_id); need(isAdmin(b.me) || t.created_by === b.me, "Only admins (or the task's owner) can do that.");
+        st.tasks[o] = st.tasks[o].filter((x) => x !== t); log(b.me, "deleted", t.id, t.do.slice(0, 120)); return { ok: true }; },
       "POST /team/move": (b) => { const [owner, t] = find(b.task_id); const me = b.me || "someone";
         if (b.status === "claim") {
           if ((t.status === "doing" || t.status === "review") && t.claimed_by && t.claimed_by !== me) throw new Error(`${t.id} is already claimed by ${t.claimed_by}`);
@@ -151,8 +235,10 @@
         if (b.status === "todo") { delete t.claimed_by; delete t.agent; } else if (!t.claimed_by) t.claimed_by = me;
         log(me, b.status, t.id, b.note); return { task: t, owner }; },
       "POST /team/comment": (b) => { find(b.task_id); return log(b.me, "comment", b.task_id, b.text); },
-      "POST /team/post": (b) => { if (!String(b.text || "").trim()) throw new Error("Write a message first"); return log(b.me, "post", b.task_id, b.text, b.channel || "general"); },
-      "POST /ask": (b) => {
+      "POST /team/post": (b) => { if (!String(b.text || "").trim()) throw new Error("Write a message first");
+        need((b.channel || "general") !== "general" || can(b.me, "send_general"), "Only admins can send messages in #general.");
+        return log(b.me, "post", b.task_id, b.text, b.channel || "general"); },
+      "POST /ask": (b) => { need(can(b.me, "ask_wren"), "The group's settings don't let you use Ask Wren.");
         const q = String(b.question || "").toLowerCase();
         const open = all().filter(([, t]) => t.status !== "done").length;
         let answer = `In demo mode I answer from the team board only. There are ${open} open tasks; ${hackStatus(st.hack).left} left on the clock. Run \`wren app\` on your laptop and I'll answer from your real code.`;
@@ -167,39 +253,45 @@
       reset() { st = seed(); save(); },
       async call(method, path, body) {
         const [p, qs] = path.split("?"); const q = Object.fromEntries(new URLSearchParams(qs || ""));
+        if (!q.me) q.me = LS.get("wren.me", "");
         const fn = routes[`${method} ${p}`]; if (!fn) throw new Error(`${p} isn't available in the demo`);
         await new Promise((r) => setTimeout(r, 60));
-        return JSON.parse(JSON.stringify(fn(method === "GET" ? q : body || {})));
+        const res = JSON.parse(JSON.stringify(fn(method === "GET" ? q : body || {}))); save(); return res;
       },
     };
   }
 
   // ------------------------------------------------------------------ live backend
   function Live(token) {
+    const req = async (method, path, body, key) => {
+      const r = await fetch(path, { method, headers: { "Content-Type": "application/json", ...(key ? { "X-Wren-Token": key } : {}) },
+        body: method === "GET" ? undefined : JSON.stringify(body || {}) });
+      const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
+      if (!r.ok) { const e = new Error(j.error || `Wren answered ${r.status}`); e.status = r.status; throw e; }
+      return j;
+    };
     return {
-      mode: "live",
-      async call(method, path, body) {
-        const r = await fetch(path, { method, headers: { "Content-Type": "application/json", "X-Wren-Token": token },
-          body: method === "GET" ? undefined : JSON.stringify(body || {}) });
-        const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
-        if (r.status === 401) throw new Error("This link has an old key. Open the link from `wren app` again.");
-        if (!r.ok) throw new Error(j.error || `Wren answered ${r.status}`);
-        return j;
-      },
+      mode: "live", member: token.startsWith("wm_"), hasKey: !!token,
+      call: (method, path, body) => req(method, path, body, token),
+      pub: (method, path, body) => req(method, path, body, null),
     };
   }
 
   async function connect() {
     const h = new URLSearchParams(location.hash.slice(1));
-    if (h.get("t")) { LS.set("wren.token", h.get("t")); history.replaceState(null, "", location.pathname); }
+    const join = h.get("join");
+    if (h.get("t") || join) { if (h.get("t")) LS.set("wren.token", h.get("t")); try { history.replaceState(null, "", location.pathname); } catch (e) { /* sandboxed */ } }
     const token = LS.get("wren.token", "");
-    if (LS.get("wren.forceDemo", false) || !token || location.protocol === "file:") return Demo();
-    try {
-      const r = await fetch("/health", { cache: "no-store" });
-      if (r.ok) { const live = Live(token); await live.call("GET", "/team/plan"); return live; }
-    } catch (e) { /* engine not running: fall through to the demo */ }
-    return Demo();
+    if (location.protocol === "file:" || (LS.get("wren.forceDemo", false) && !join)) return Demo();
+    let up = false;
+    try { up = (await fetch("/health", { cache: "no-store" })).ok; } catch (e) { /* no engine here */ }
+    if (!up) return Demo();
+    const live = Live(join ? "" : token);
+    if (join) { live.join = join; return live; }
+    if (!token) { live.needsKey = true; return live; }
+    try { await live.call("GET", "/team/plan"); } catch (e) { if (e.status === 401) live.removed = true; }
+    return live;
   }
 
-  window.WrenStore = { connect, LS, STATUSES };
+  window.WrenStore = { connect, LS, STATUSES, Live };
 })();

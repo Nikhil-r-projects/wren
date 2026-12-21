@@ -331,10 +331,12 @@ def mock_for(plan: dict) -> dict:
 
 def render_tasks(plan: dict, name: str) -> str:
     m = next(x for x in plan["members"] if x["name"] == name)
-    mod = next(x for x in plan["modules"] if x["owner"] == name)
-    st = STACKS.get(plan["stack"], STACKS["react-fastapi"]).get(m["role"], {})
-    lines = [f"# {name} — {m['role']}", "", f"**You own:** {', '.join('`' + p + '`' for p in mod['paths'])} — {mod['does']}.",
-             "Edit files outside these only after `wren team announce` (Wren warns you at push).", ""]
+    mod = next((x for x in plan.get("modules", []) if x["owner"] == name), None)
+    st = STACKS.get(plan.get("stack"), {}).get(m["role"], {}) if plan.get("stack") else {}
+    lines = [f"# {name} — {m['role'] or 'member'}", ""]
+    if mod:
+        lines += [f"**You own:** {', '.join('`' + p + '`' for p in mod['paths'])} — {mod['does']}.",
+                  "Edit files outside these only after `wren team announce` (Wren warns you at push).", ""]
     if st.get("run"):
         lines += [f"**Run:** `{st['run']}`", ""]
     lines += ["## Procedure", ""]
@@ -346,6 +348,8 @@ def render_tasks(plan: dict, name: str) -> str:
             if t.get("claimed_by"):
                 who += f" by {t['agent'] + ' for ' if t.get('agent') else ''}{t['claimed_by']}"
         lines.append(f"- [{STATUS_MARK[st_]}] **{t['id']}** ({t['due']}) — {t['do']}{who}")
+    if not plan.get("endpoints"):
+        return "\n".join(lines) + "\n"
     lines += ["", "## Rules that keep the merge green",
               f"- Branch `{m['handle']}/<task-id>`, merge to main at least every {plan['git']['merge_every_hours']}h; never older than {plan['git']['max_branch_age_hours']}h.",
               "- Before every push: `wren team sync` then `wren team check` (the git hook does this for you).",
@@ -366,6 +370,12 @@ def write_files(plan: dict, path=None) -> list[Path]:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text, encoding="utf-8")
             written.append(p)
+
+    if not plan.get("endpoints"):  # an ongoing project without a hackathon API contract
+        for m in plan["members"]:
+            w(d / "tasks" / f"{m['handle']}.md", render_tasks(plan, m["name"]))
+        w(d / "feed.md", "# Team feed\n", overwrite=False)
+        return written
 
     w(d / "openapi.yaml", openapi_yaml(plan))
     w(d / "contract.ts", contract_ts(plan))
@@ -825,6 +835,78 @@ def done(me: str, task_id: str, path=None) -> bool:
         return False
 
 
+# ---------------------------------------------------------------- groups: members and leader-made tasks
+def blank_plan(name: str, members: list[dict]) -> dict:
+    return {"idea": name, "version": 1, "stack": None, "hours": None, "modules": [], "endpoints": [], "env": [],
+            "members": [{"name": m["name"], "role": m.get("role", ""), "handle": snake(m["name"])} for m in members],
+            "tasks": {m["name"]: [] for m in members}, "conventions": {}}
+
+
+def add_member(path, name: str, area: str = "") -> None:
+    r = root(path)
+    plan = load(r)
+    if any(m["name"].lower() == name.lower() for m in plan["members"]):
+        return
+    plan["members"].append({"name": name, "role": area or "", "handle": snake(name)})
+    plan.setdefault("tasks", {}).setdefault(name, [])
+    write_files(plan, r)
+
+
+def release_tasks(path, name: str) -> None:
+    """Someone left: anything they held goes back to To do so it isn't stuck with a person who's gone."""
+    r = root(path)
+    plan = load(r)
+    changed = False
+    for _o, t in _all_tasks(plan):
+        if t.get("claimed_by", "").lower() == name.lower() and status_of(t) in ("doing", "review"):
+            t.update(status="todo", done=False)
+            t.pop("claimed_by", None)
+            t.pop("agent", None)
+            changed = True
+    plan["members"] = [m for m in plan["members"] if m["name"].lower() != name.lower()]
+    write_files(plan, r)
+
+
+def add_task(path, by: str, text: str, owner: str | None = None, due: str = "") -> dict:
+    r = root(path)
+    plan = load(r)
+    text = str(text).strip()
+    if not text:
+        raise ValueError("Say what the task is.")
+    owner = owner or by
+    if owner not in plan.setdefault("tasks", {}):
+        plan["tasks"][owner] = []
+    n = 1 + max([int(t["id"][2:]) for _o, t in _all_tasks(plan) if re.fullmatch(r"t-\d+", t["id"])] or [0])
+    t = {"id": f"t-{n}", "due": str(due)[:30] or "no date", "do": text[:600], "done": False, "status": "todo", "created_by": by}
+    plan["tasks"][owner].append(t)
+    write_files(plan, r)
+    log_activity(r, by, "created", text[:120] + (f" (for {owner})" if owner != by else ""), t["id"])
+    return {"task": t, "owner": owner}
+
+
+def assign_task(path, by: str, task_id: str, owner: str) -> dict:
+    r = root(path)
+    plan = load(r)
+    old, t = _find(plan, task_id)
+    plan["tasks"][old] = [x for x in plan["tasks"][old] if x["id"] != task_id]
+    plan["tasks"].setdefault(owner, []).append(t)
+    write_files(plan, r)
+    log_activity(r, by, "assigned", f"to {owner}", task_id)
+    if owner != by:
+        _feed_append(r, {"t": time.strftime("%Y-%m-%d %H:%M"), "from": by, "to": [owner], "kind": "assigned",
+                         "msg": f"Gave you **{task_id}**: {t['do'][:120]}"})
+    return {"task": t, "owner": owner}
+
+
+def delete_task(path, by: str, task_id: str) -> None:
+    r = root(path)
+    plan = load(r)
+    owner, t = _find(plan, task_id)
+    plan["tasks"][owner] = [x for x in plan["tasks"][owner] if x["id"] != task_id]
+    write_files(plan, r)
+    log_activity(r, by, "deleted", t["do"][:120], task_id)
+
+
 # ---------------------------------------------------------------- 4. shared board: people + AI agents on one page
 STATUSES = ("todo", "doing", "review", "done")
 STATUS_LABEL = {"todo": "To do", "doing": "In progress", "review": "In review", "done": "Done"}
@@ -895,13 +977,17 @@ def _who(ev: dict) -> str:
 
 
 VERB_TEXT = {"claimed": "claimed {t}", "doing": "started {t}", "review": "moved {t} to In review", "done": "marked {t} done",
-             "todo": "moved {t} back to To do", "comment": "commented on {t}", "post": "posted"}
+             "todo": "moved {t} back to To do", "comment": "commented on {t}", "post": "posted",
+             "created": "created {t}", "assigned": "assigned {t}", "deleted": "deleted {t}", "group": ""}
 
 
 def render_activity(events: list[dict]) -> str:
     rows = []
     for ev in events:
         hhmm = ev.get("t", "")[11:16]
+        if ev["verb"] == "group":
+            rows.append(f"{hhmm}  {ev['actor']} {ev.get('detail', '')}")
+            continue
         what = VERB_TEXT.get(ev["verb"], ev["verb"] + " {t}").format(t=ev.get("task") or "").replace("  ", " ").strip()
         if ev["verb"] == "post" and ev.get("task"):
             what += f" on {ev['task']}"

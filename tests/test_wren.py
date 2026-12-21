@@ -560,6 +560,187 @@ class ServerTests(unittest.TestCase):
             srv.shutdown()
 
 
+class GroupTests(unittest.TestCase):
+    """WhatsApp-style groups: leader, admins, invites, approvals, leaving, removal, and keys that stop working."""
+    def setUp(self):
+        grant_all()
+        from wren import group
+        self.g = group
+        self.d = Path(tempfile.mkdtemp())
+        group.create(self.d, "Sahay", "Nikhil", "Ongoing app for the RAS club", kind="project", deadline="2027-03-15", area="backend")
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def join(self, name):
+        code = self.g.invite(self.d, "Nikhil")
+        return self.g.join(self.d, code, name)
+
+    def test_create_and_project_clock(self):
+        g = self.g.load(self.d)
+        self.assertEqual((g["kind"], g["deadline"], self.g.leader(g)), ("project", "2027-03-15", "Nikhil"))
+        self.assertEqual(self.g.clock(g)["unit"], "days")
+        self.assertEqual(team.load(self.d)["members"][0]["name"], "Nikhil")  # blank board ready for leader tasks
+        with self.assertRaises(self.g.GroupError):
+            self.g.create(self.d, "Again", "Malay")
+
+    def test_invite_join_and_keys(self):
+        r = self.join("Malay")
+        self.assertFalse(r["pending"])
+        self.assertEqual(self.g.who(self.d, r["key"]), "Malay")
+        self.assertIsNone(self.g.who(self.d, "wm_forged"))
+        with self.assertRaises(self.g.GroupError):  # one device per name
+            self.join("malay")
+        self.assertEqual(self.g.rank(self.g.load(self.d), "Malay"), "member")
+        old = self.g.invite(self.d, "Nikhil")
+        new = self.g.invite(self.d, "Nikhil", "reset")
+        self.assertNotEqual(old, new)
+        with self.assertRaises(self.g.GroupError):
+            self.g.join(self.d, old, "Kushal")
+        with self.assertRaises(self.g.GroupError):  # members can't hand out invites unless the rule allows it
+            self.g.invite(self.d, "Malay")
+        self.g.set_rules(self.d, "Nikhil", add_members="all")
+        self.assertTrue(self.g.invite(self.d, "Malay"))
+
+    def test_approval_flow(self):
+        self.g.set_rules(self.d, "Nikhil", approve_joins="on")
+        r = self.join("Farhan")
+        self.assertTrue(r["pending"])
+        self.assertEqual(self.g.join_status(self.d, r["request"], r["secret"])["status"], "pending")
+        self.assertIsNone(self.g.member(self.g.load(self.d), "Farhan"))
+        self.assertEqual([q["name"] for q in self.g.requests(self.d, "Nikhil")], ["Farhan"])
+        self.g.decide(self.d, "Nikhil", r["request"], True)
+        st = self.g.join_status(self.d, r["request"], r["secret"])
+        self.assertEqual(self.g.who(self.d, st["key"]), "Farhan")
+        self.assertNotIn("key", self.g.join_status(self.d, r["request"], r["secret"]))  # handed over once
+        with self.assertRaises(self.g.GroupError):
+            self.g.join_status(self.d, r["request"], "wrong")
+
+    def test_leadership_admins_and_removal(self):
+        k_malay = self.join("Malay")["key"]
+        self.join("Farhan")
+        self.join("Kushal")
+        G = self.g
+        with self.assertRaises(G.GroupError):
+            G.make_admin(self.d, "Malay", "Farhan")  # members can't promote
+        G.make_admin(self.d, "Nikhil", "Malay")
+        G.make_admin(self.d, "Malay", "Farhan")  # admins can
+        with self.assertRaises(G.GroupError):
+            G.make_admin(self.d, "Malay", "Farhan", make=False)  # only the leader dismisses admins
+        with self.assertRaises(G.GroupError):
+            G.remove(self.d, "Malay", "Farhan")  # admins can't remove admins
+        with self.assertRaises(G.GroupError):
+            G.remove(self.d, "Malay", "Nikhil")  # nobody removes the leader
+        G.remove(self.d, "Malay", "Kushal")
+        self.assertIsNone(G.member(G.load(self.d), "Kushal"))
+        G.transfer(self.d, "Nikhil", "Malay")
+        g = G.load(self.d)
+        self.assertEqual((G.leader(g), G.rank(g, "Nikhil")), ("Malay", "admin"))
+        with self.assertRaises(G.GroupError):
+            G.transfer(self.d, "Nikhil", "Farhan")  # not the leader any more
+        G.remove(self.d, "Malay", "Nikhil")
+        self.assertEqual(G.who(self.d, k_malay), "Malay")
+
+    def test_leader_leaves_successor(self):
+        self.join("Malay")
+        self.join("Farhan")
+        self.g.make_admin(self.d, "Nikhil", "Farhan")
+        self.g.leave(self.d, "Nikhil")  # longest-standing admin takes over, like WhatsApp
+        g = self.g.load(self.d)
+        self.assertEqual(self.g.leader(g), "Farhan")
+        self.assertIsNone(self.g.member(g, "Nikhil"))
+        self.g.leave(self.d, "Farhan", new_leader="Malay")
+        self.assertEqual(self.g.leader(self.g.load(self.d)), "Malay")
+        with self.assertRaises(self.g.GroupError):
+            self.g.leave(self.d, "Malay")  # last one can't leave an empty group
+
+    def test_tasks_released_when_member_leaves(self):
+        self.join("Malay")
+        t = team.add_task(self.d, "Nikhil", "Write the onboarding screens", owner="Malay", due="Fri")
+        team.claim("Malay", t["task"]["id"], path=self.d)
+        self.g.leave(self.d, "Malay")
+        self.assertEqual(team.status_of(team._find(team.load(self.d), t["task"]["id"])[1]), "todo")
+        ev = [e for e in team.activity(self.d) if e["verb"] == "group"]
+        self.assertIn("left", ev[-1]["detail"])
+
+    def test_rules_and_info(self):
+        self.join("Malay")
+        with self.assertRaises(self.g.GroupError):
+            self.g.update_info(self.d, "Malay", name="Hijacked")
+        with self.assertRaises(self.g.GroupError):
+            self.g.set_rules(self.d, "Malay", edit_info="all")
+        self.g.set_rules(self.d, "Nikhil", edit_info="all", send_general="admins")
+        self.g.update_info(self.d, "Malay", description="Club app, v2")
+        g = self.g.load(self.d)
+        self.assertEqual(g["description"], "Club app, v2")
+        self.assertFalse(self.g.can(g, "Malay", "send_general"))
+        with self.assertRaises(self.g.GroupError):
+            self.g.set_rules(self.d, "Nikhil", ask_wren="maybe")
+
+
+class GroupServer(unittest.TestCase):
+    """The same rules through the HTTP API, with each person's own key."""
+    @classmethod
+    def setUpClass(cls):
+        grant_all()
+        from wren import group
+        from wren.server import serve
+        cls.g = group
+        cls.proj = make_project()
+        group.create(cls.proj, "Sahay", "Nikhil", kind="project")
+        cls.srv = serve(cls.proj, port=0, quiet=True)
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.master = config.token()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        shutil.rmtree(cls.proj, ignore_errors=True)
+
+    def call(self, method, path, body=None, key=None):
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method,
+                                   data=json.dumps(body).encode() if body is not None else None,
+                                   headers={"Content-Type": "application/json", **({"X-Wren-Token": key} if key else {})})
+        try:
+            with urllib.request.urlopen(r, timeout=20) as resp:
+                return resp.status, json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_member_key_flow(self):
+        code = self.g.invite(self.proj, "Nikhil")
+        self.assertEqual(self.call("GET", "/group/preview?code=nope")[0], 403)
+        st, pv = self.call("GET", f"/group/preview?code={code}")
+        self.assertEqual(pv["name"], "Sahay")
+        st, j = self.call("POST", "/group/join", {"code": code, "name": "Malay"})
+        key = j["key"]
+        st, me = self.call("GET", "/group", key=key)
+        self.assertEqual((me["group"]["me"], me["group"]["my_rank"]), ("Malay", "member"))
+        self.assertNotIn("invite", me["group"])  # members don't see the invite code by default
+        # the body can't make you someone else
+        st, t = self.call("POST", "/team/task", {"text": "Logo", "me": "Nikhil"}, key=key)
+        self.assertEqual((st, t["owner"]), (200, "Malay"))
+        self.assertEqual(self.call("POST", "/group/admin", {"name": "Malay"}, key=key)[0], 403)
+        for path in ("/review", "/reveal", "/propose", "/group/create"):
+            self.assertEqual(self.call("POST", path, {}, key=key)[0], 403, path)
+        self.assertEqual(self.call("GET", "/connect", key=key)[0], 403)
+        self.assertEqual(self.call("GET", "/hud", key=key)[0], 403)
+        # announcement-only #general
+        self.call("POST", "/group/rules", {"send_general": "admins", "me": "Nikhil"}, key=self.master)
+        st, e = self.call("POST", "/team/post", {"text": "hi"}, key=key)
+        self.assertEqual((st, e["error"]), (403, "Only admins can send messages in #general."))
+        self.assertEqual(self.call("POST", "/team/post", {"text": "hi", "channel": "design"}, key=key)[0], 200)
+        # removed: the key stops working immediately
+        self.assertEqual(self.call("POST", "/group/remove", {"name": "Malay", "me": "Nikhil"}, key=self.master)[0], 200)
+        self.assertEqual(self.call("GET", "/team/board", key=key)[0], 401)
+
+    def test_connect_gives_invite_not_master_key(self):
+        st, c = self.call("GET", "/connect", key=self.master)
+        self.assertEqual(st, 200)
+        self.assertNotIn(self.master, json.dumps(c))
+
+
 class MCPTests(unittest.TestCase):
     def test_stdio_session(self):
         grant_all()

@@ -103,11 +103,39 @@ AI agents get the same moves over MCP (`team_board`, `team_claim`, `team_post`, 
 `team_activity`), and `AGENTS.md` tells them to claim first and finish at review. Idea credit: ProBu
 ("your team and AI, on the same page").
 
+## Groups — a leader, admins and invite links
+
+Every Wren team is a **group**, for a hackathon or an ongoing project (with an optional deadline the clock counts
+down in days). It works like a WhatsApp group:
+
+| Who | Can |
+|---|---|
+| **Leader** (whoever created it) | everything below, plus dismiss admins, remove admins, hand leadership to someone else |
+| **Admin** | add people, share or reset the invite link, approve join requests, remove members, make admins, change rules |
+| **Member** | claim and review tasks, chat, read docs, and whatever the rules below allow |
+
+Rules the admins set: who can edit group info, add members, post in #general (only admins = announcements),
+create tasks, and use Ask Wren; and whether new people need approval. When the leader leaves, they pick a new
+leader, or the longest-standing admin takes over (then the longest-standing member). Removed or departed
+members' keys stop working at once and their in-progress tasks go back to To do.
+
+```bash
+wren group create "JalSentinel" --me Nikhil                 # or create it in the app
+wren group create "RAS club app" --me Nikhil --kind project --deadline 2027-03-15
+wren group info | invite [--reset] | add Kushal | admin Malay | unadmin Malay | leader Malay | remove Meer | leave
+wren group rules send_general=admins approve_joins=on
+```
+
+Each teammate joins from the invite link on their own phone or laptop and gets **their own key**, so the server
+knows who is asking and enforces the rules. The laptop running Wren keeps its master key; it never goes into a
+link. Names, ranks and rules live in `.wren-team/group.json` (commit it); keys and the invite code stay in
+`~/.wren/groups/` on the leader's laptop.
+
 ## The Wren app — laptop and phone
 
 ```bash
 wren app                # opens on this laptop
-wren app --lan          # phones on the same Wi-Fi can join (scan the QR code under Connect phone)
+wren app --lan          # phones on the same Wi-Fi join with the group's invite link (QR code in Group info)
 wren app --tunnel       # https link for phones anywhere, installable like an app (needs free cloudflared)
 ```
 
@@ -119,6 +147,7 @@ One page for the whole team, with the hackathon clock as a tape measure across t
 - **Chat**: channels per role (#general, #backend, …). Agent progress notes land here too.
 - **Docs**: TEAM.md, everyone's task list, the feed and `docs/` — read-only, nothing else in the repo is exposed.
 - **Map**: who builds each endpoint and who calls it, drawn from the contract.
+- **Group**: members and ranks, invite QR, join requests, rules, edit info, leave or hand over leadership.
 - **Ask Wren**: questions about your code; on the laptop, answers open the file in VS Code.
 - **Mishti** (laptop only): sits on the tape at "now", walks along as time passes, purrs when a task is done,
   sits up when something needs review, naps when the team goes quiet. Click to pet her.
@@ -126,8 +155,9 @@ One page for the whole team, with the hackathon clock as a tape measure across t
 Install it: Chrome/Edge menu, then **Install app** on the laptop; **Add to Home screen** on Android; Safari, Share, then
 **Add to Home Screen** on iPhone. Without a running engine the app opens a demo team, so anyone can try it.
 
-Safety: the page's files are public, but every API call needs your key (`~/.wren/token`, compared in constant
-time). `--lan` only answers on your Wi-Fi address; unknown hosts get 403. Docs serves only the listed markdown.
+Safety: the page's files are public, but every API call needs a key: the laptop's master key, or a member's
+personal key that only reaches the team and group endpoints (never review, proposals or VS Code). `--lan` only
+answers on your Wi-Fi address; unknown hosts get 403. Docs serves only the listed markdown.
 Plain `http` on Wi-Fi is fine at a hackathon table; use `--tunnel` for https.
 
 ## DebtSight — technical debt, whole repo

@@ -293,24 +293,27 @@ def cmd_app(a):
     urls = {}
     print(f"{OK} Wren app running for {srv.engine.default_project}")
     print(f"   Laptop: {ACC(local)}")
+    from wren import group
+    g = group.load(srv.engine.default_project)
+    code = group.invite(srv.engine.default_project, group.leader(g), "get") if g else None
     if a.lan:
         if ip:
-            urls["wifi"] = f"http://{ip}:{port}/app/#t={tok}"
-            print(f"   Phone (same Wi-Fi): {ACC(urls['wifi'])}")
+            urls["wifi"] = f"http://{ip}:{port}/app/"
+            print(f"   Phone (same Wi-Fi): {ACC(urls['wifi'] + '#join=' + code) if code else DIM('create the group first (in the app or `wren group create`)')}")
         else:
             print(DIM("   No Wi-Fi address found — connect the laptop to a network, or use --tunnel."))
     proc = None
     if a.tunnel:
         link, proc = _start_tunnel(port)
         if link:
-            urls["anywhere"] = f"{link}/app/#t={tok}"
-            print(f"   Phone (anywhere, https): {ACC(urls['anywhere'])}")
+            urls["anywhere"] = f"{link}/app/"
+            print(f"   Phone (anywhere, https): {ACC(urls['anywhere'] + '#join=' + code) if code else DIM('create the group first')}")
         else:
             print(DIM("   --tunnel needs cloudflared (free): https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"))
     srv.engine.share_urls = urls
     if urls:
-        print(DIM("   In the app, open Connect phone and scan the QR code. Anyone with that link can use your Wren — "
-                  "share it only with your team and stop with Ctrl+C."))
+        print(DIM("   That's the group's invite link: each teammate who opens it joins with their own key, and the "
+                  "leader's rules apply. Reset it in Group info if it leaks."))
     if not a.no_open:
         webbrowser.open(local)
     try:
@@ -320,6 +323,56 @@ def cmd_app(a):
     finally:
         if proc:
             proc.terminate()
+
+
+def cmd_group(a):
+    """The team's group: create it, invite, and manage leader and admins from the terminal."""
+    from wren import group
+    cfg = config.load()
+    me = a.me or os.environ.get("WREN_ME") or cfg.get("team", {}).get("me") or ""
+    root = a.project
+    try:
+        if a.action == "create":
+            if not a.text or not me:
+                raise SystemExit('usage: wren group create "Group name" --me <your name> [--kind project --deadline 2027-03-15]')
+            g = group.create(root, " ".join(a.text), me, a.description or "", a.kind, a.deadline)
+            cfg.setdefault("team", {})["me"] = me
+            config.save(cfg)
+            print(f"{OK} {g['name']} created. You're the leader. Invite people with: wren group invite")
+            return
+        g = group.load(root)
+        if not g:
+            raise SystemExit('No group here yet: wren group create "Name" --me <you>')
+        if a.action == "info":
+            print(f"{ACC(g['name'])} ({g['kind']}{', due ' + g['deadline'] if g.get('deadline') else ''})")
+            if g["description"]:
+                print(f"   {g['description']}")
+            taken = group.linked(g)
+            for m in g["members"]:
+                tag = {"leader": "leader", "admin": "admin"}.get(m["rank"], "")
+                dev = "" if m["name"].lower() in taken or m["name"] == group.leader(g) else DIM(" (hasn't joined from a device)")
+                print(f"   {m['name']:14} {ACC(tag) if tag else ''}{dev}")
+            print(DIM("   Rules: " + ", ".join(f"{k}={v}" for k, v in g["rules"].items())))
+        elif a.action == "invite":
+            code = group.invite(root, me, "reset" if a.reset else "get")
+            print(f"{OK} Invite code: {code}  (phones: open the app link from `wren app --lan` with #join={code})")
+        elif a.action in ("admin", "unadmin", "leader", "remove", "add"):
+            if not a.text:
+                raise SystemExit(f"usage: wren group {a.action} <name>")
+            name = " ".join(a.text)
+            {"admin": lambda: group.make_admin(root, me, name, True), "unadmin": lambda: group.make_admin(root, me, name, False),
+             "leader": lambda: group.transfer(root, me, name), "remove": lambda: group.remove(root, me, name),
+             "add": lambda: group.add(root, me, name)}[a.action]()
+            print(f"{OK} Done. Commit .wren-team/group.json so the repo shows the change.")
+        elif a.action == "leave":
+            group.leave(root, me, " ".join(a.text) or None)
+            print(f"{OK} You left {g['name']}.")
+        elif a.action == "rules":
+            kv = dict(x.split("=", 1) for x in a.text)
+            group.set_rules(root, me, **kv)
+            print(f"{OK} Rules updated.")
+    except group.GroupError as e:
+        raise SystemExit(f"wren: {e}")
 
 
 def cmd_mcp(a):
@@ -682,6 +735,15 @@ def main(argv=None) -> int:
     s = sub.add_parser("reality", help="real-world constraints for a topic")
     s.add_argument("query", nargs="*")
     s.set_defaults(fn=cmd_reality)
+    s = sub.add_parser("group", help="your team's group: leader, admins, invites (like a WhatsApp group)")
+    s.add_argument("action", choices=["create", "info", "invite", "add", "admin", "unadmin", "leader", "remove", "leave", "rules"])
+    s.add_argument("text", nargs="*")
+    s.add_argument("--me", help="your name in the group")
+    s.add_argument("--kind", default="hackathon", choices=["hackathon", "project"])
+    s.add_argument("--deadline", help="project deadline, e.g. 2027-03-15")
+    s.add_argument("--description")
+    s.add_argument("--reset", action="store_true", help="invite: make a new link (the old one stops working)")
+    s.set_defaults(fn=cmd_group)
     s = sub.add_parser("app", help="open the Wren app (board, chat, docs, map, ask) — works on laptop and phone")
     s.add_argument("--port", type=int)
     s.add_argument("--lan", action="store_true", help="let phones on the same Wi-Fi open it")
