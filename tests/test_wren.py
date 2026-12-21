@@ -511,6 +511,55 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(s["project"]["name"], self.proj.name)
 
 
+    def test_app_files_public_api_private(self):
+        code, html = self.req("GET", "/app/", token=False)
+        self.assertEqual(code, 200)
+        self.assertIn(b"app.js", html)
+        for f in ("app.js", "store.js", "app.css", "manifest.webmanifest", "sw.js", "icon-192.png", "mishti.js"):
+            self.assertEqual(self.req("GET", f"/app/{f}", token=False)[0], 200, f)
+        self.assertNotIn(self.token.encode(), html)  # the key never ships inside the page
+        for bad in ("/app/../server.py", "/app/..%2f..%2fserver.py", "/app/fonts/../../hud.html", "/app/nope.js"):
+            self.assertEqual(self.req("GET", bad, token=False)[0], 404, bad)
+        self.assertEqual(self.req("GET", "/team/board", token=False)[0], 401)
+
+    def test_app_team_endpoints(self):
+        from wren import team
+        team.init("Citizens report potholes", "Asha:frontend,Ravi:backend", path=self.proj)
+        code, plan = self.req("GET", "/team/plan")
+        self.assertEqual(code, 200)
+        self.assertEqual([m["name"] for m in plan["members"]], ["Asha", "Ravi"])
+        self.assertEqual(self.req("POST", "/team/post", {"text": "hello team", "channel": "frontend", "me": "Asha"})[0], 200)
+        self.assertEqual(self.req("POST", "/team/post", {"text": "   ", "me": "Asha"})[0], 400)
+        self.assertEqual(self.req("POST", "/team/move", {"task_id": "fe-1", "status": "claim", "me": "Asha"})[0], 200)
+        code, act = self.req("GET", "/team/activity?channel=frontend")
+        self.assertEqual(act["events"][-1]["detail"], "hello team")
+        code, docs = self.req("GET", "/team/docs")
+        paths = {d["path"] for d in docs["docs"]}
+        self.assertIn("TEAM.md", paths)
+        self.assertIn(".wren-team/tasks/asha.md", paths)
+        code, d = self.req("GET", "/team/doc?path=TEAM.md")
+        self.assertIn("Citizens report potholes", d["text"])
+        for bad in ("../../etc/passwd", "wren/config.py", ".wren-team/plan.json"):  # only listed markdown is readable
+            self.assertEqual(self.req("GET", f"/team/doc?path={bad}")[0], 404, bad)
+
+    def test_lan_host_allowlist(self):
+        from wren.server import serve
+        srv = serve(self.proj, port=0, quiet=True, allowed_hosts=["192.168.1.20"])
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            port = srv.server_address[1]
+            def get(host):
+                r = urllib.request.Request(f"http://127.0.0.1:{port}/team/board", headers={"Host": f"{host}:{port}", "X-Wren-Token": self.token})
+                try:
+                    return urllib.request.urlopen(r, timeout=10).status
+                except urllib.error.HTTPError as e:
+                    return e.code
+            self.assertEqual(get("192.168.1.20"), 200)
+            self.assertEqual(get("attacker.example"), 403)
+        finally:
+            srv.shutdown()
+
+
 class MCPTests(unittest.TestCase):
     def test_stdio_session(self):
         grant_all()

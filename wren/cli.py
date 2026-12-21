@@ -250,6 +250,78 @@ def cmd_serve(a):
         pass
 
 
+def _lan_ip() -> str | None:
+    import socket
+    try:  # no packet is sent; this only asks the OS which interface would reach the internet
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
+            so.connect(("10.255.255.255", 1))
+            ip = so.getsockname()[0]
+        return None if ip.startswith("127.") else ip
+    except OSError:
+        return None
+
+
+def _start_tunnel(port: int) -> tuple[str | None, object]:
+    """Free Cloudflare quick tunnel (no account): an https link your phone can open from anywhere."""
+    import re as _re
+    import shutil
+    import subprocess as sp
+    exe = shutil.which("cloudflared")
+    if not exe:
+        return None, None
+    proc = sp.Popen([exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}", "--http-host-header", "127.0.0.1"],
+                    stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
+    t0 = time.time()
+    while time.time() - t0 < 25 and proc.stdout:
+        line = proc.stdout.readline()
+        m = _re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line or "")
+        if m:
+            return m.group(0), proc
+    return None, proc
+
+
+def cmd_app(a):
+    """The Wren app: board, chat, docs, map and Ask — in a browser tab, installable on laptop and phone."""
+    import webbrowser
+    from wren import server
+    cfg = config.load()
+    port = a.port or int(cfg.get("port", 7373))
+    ip = _lan_ip() if a.lan else None
+    srv = server.serve(a.project, port, quiet=True, bind="0.0.0.0" if a.lan else "127.0.0.1", allowed_hosts=[ip] if ip else [])
+    tok = config.token()
+    local = f"http://127.0.0.1:{port}/app/#t={tok}"
+    urls = {}
+    print(f"{OK} Wren app running for {srv.engine.default_project}")
+    print(f"   Laptop: {ACC(local)}")
+    if a.lan:
+        if ip:
+            urls["wifi"] = f"http://{ip}:{port}/app/#t={tok}"
+            print(f"   Phone (same Wi-Fi): {ACC(urls['wifi'])}")
+        else:
+            print(DIM("   No Wi-Fi address found — connect the laptop to a network, or use --tunnel."))
+    proc = None
+    if a.tunnel:
+        link, proc = _start_tunnel(port)
+        if link:
+            urls["anywhere"] = f"{link}/app/#t={tok}"
+            print(f"   Phone (anywhere, https): {ACC(urls['anywhere'])}")
+        else:
+            print(DIM("   --tunnel needs cloudflared (free): https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"))
+    srv.engine.share_urls = urls
+    if urls:
+        print(DIM("   In the app, open Connect phone and scan the QR code. Anyone with that link can use your Wren — "
+                  "share it only with your team and stop with Ctrl+C."))
+    if not a.no_open:
+        webbrowser.open(local)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if proc:
+            proc.terminate()
+
+
 def cmd_mcp(a):
     from wren.mcp import serve_stdio
     serve_stdio(a.project)
@@ -610,6 +682,12 @@ def main(argv=None) -> int:
     s = sub.add_parser("reality", help="real-world constraints for a topic")
     s.add_argument("query", nargs="*")
     s.set_defaults(fn=cmd_reality)
+    s = sub.add_parser("app", help="open the Wren app (board, chat, docs, map, ask) — works on laptop and phone")
+    s.add_argument("--port", type=int)
+    s.add_argument("--lan", action="store_true", help="let phones on the same Wi-Fi open it")
+    s.add_argument("--tunnel", action="store_true", help="https link for your phone from anywhere (needs free cloudflared)")
+    s.add_argument("--no-open", action="store_true", help="don't open the browser")
+    s.set_defaults(fn=cmd_app)
     s = sub.add_parser("serve", help="run the local engine (VS Code + mascot use it)")
     s.add_argument("--port", type=int)
     s.set_defaults(fn=cmd_serve)

@@ -2,6 +2,7 @@
 Clients: VS Code extension, floating mascot, CLI, and the /hud web panel (chat + mic)."""
 from __future__ import annotations
 
+import hmac
 import json
 import queue
 import re
@@ -145,8 +146,32 @@ class Engine:
                           "project": self.default_project})
 
 
-def make_handler(engine: Engine, token: str):
+APP_DIR = Path(__file__).parent / "data" / "app"
+APP_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+             ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json"}
+APP_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
+           "connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+
+
+def team_docs(root: Path) -> list[dict]:
+    """Markdown the team reads together: the plan, per-person procedures, the feed, the repo's docs. Nothing else is served."""
+    root = Path(root)
+    picks = [root / n for n in ("TEAM.md", "README.md", "AGENTS.md")] + [root / ".wren-team" / "feed.md"]
+    picks += sorted((root / ".wren-team" / "tasks").glob("*.md")) + sorted((root / "docs").rglob("*.md"))[:40]
+    out = []
+    for f in picks:
+        if f.is_file() and f.stat().st_size < 400_000:
+            rel = f.relative_to(root).as_posix()
+            kind = "plan" if rel in ("TEAM.md", "AGENTS.md") else "task list" if rel.startswith(".wren-team/tasks/") else \
+                "feed" if rel.endswith("feed.md") else "doc"
+            out.append({"path": rel, "title": f.stem.replace("-", " ").replace("_", " "), "kind": kind,
+                        "updated": int(f.stat().st_mtime)})
+    return out
+
+
+def make_handler(engine: Engine, token: str, allowed_hosts=()):
     hud = (Path(__file__).parent / "data" / "hud.html").read_text(encoding="utf-8")
+    allowed = {"127.0.0.1", "localhost", "::1", *[h.lower() for h in allowed_hosts]}
 
     class H(BaseHTTPRequestHandler):
         server_version = "wren"
@@ -167,11 +192,27 @@ def make_handler(engine: Engine, token: str):
         def _local_host(self) -> bool:
             # Blocks DNS-rebinding: a malicious site resolving its own domain to 127.0.0.1.
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
-            return host in ("127.0.0.1", "localhost", "::1")
+            return host in allowed
 
         def _authed(self, qs) -> bool:
             t = self.headers.get("X-Wren-Token") or (qs.get("token") or [""])[0]
-            return t == token
+            return hmac.compare_digest(t.encode(), token.encode())  # constant time: the app can be reachable on Wi-Fi
+
+        def _static(self, rel: str):
+            rel = rel or "index.html"
+            f = (APP_DIR / rel).resolve()
+            if APP_DIR.resolve() not in f.parents or not f.is_file() or f.suffix not in APP_TYPES:
+                return self._send(404, {"error": "not found"})
+            data = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", APP_TYPES[f.suffix])
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Security-Policy", APP_CSP)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(data)
 
         def _json(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
@@ -186,6 +227,13 @@ def make_handler(engine: Engine, token: str):
                 return self._send(403, {"error": "bad host"})
             if u.path == "/health":
                 return self._send(200, {"ok": True, "project": engine.default_project})
+            if u.path == "/app":
+                self.send_response(301)
+                self.send_header("Location", "/app/")
+                self.end_headers()
+                return
+            if u.path.startswith("/app/"):  # the app's own files are public code; every API call below needs the token
+                return self._static(u.path[len("/app/"):])
             if not self._authed(qs):
                 return self._send(401, {"error": "bad token"})
             try:
@@ -200,6 +248,25 @@ def make_handler(engine: Engine, token: str):
                         return self._send(200, item)
                     except queue.Empty:
                         return self._send(204, b"")
+                if u.path == "/connect":
+                    return self._send(200, {"urls": getattr(engine, "share_urls", {}), "token": token})
+                if u.path == "/team/plan":
+                    from wren import team
+                    proj = (qs.get("project") or [None])[0] or engine.default_project
+                    plan = team.load(team.root(proj)) or {}
+                    keep = ("idea", "members", "modules", "endpoints", "entity", "stack", "hours", "version")
+                    return self._send(200, {**{k: plan.get(k) for k in keep}, "hack": hack.status(proj),
+                                            "me": engine.cfg.get("team", {}).get("me")})
+                if u.path in ("/team/docs", "/team/doc"):
+                    from wren import team
+                    root = team.root((qs.get("project") or [None])[0] or engine.default_project)
+                    docs = team_docs(root)
+                    if u.path == "/team/docs":
+                        return self._send(200, {"docs": docs})
+                    want = (qs.get("path") or [""])[0]
+                    if want not in {d["path"] for d in docs}:  # only listed files, never arbitrary paths
+                        return self._send(404, {"error": "no such doc"})
+                    return self._send(200, {"path": want, "text": (root / want).read_text(encoding="utf-8", errors="replace")})
                 if u.path in ("/team/activity", "/team/board"):
                     from wren import team
                     proj = (qs.get("project") or [None])[0] or engine.default_project
@@ -264,6 +331,14 @@ def make_handler(engine: Engine, token: str):
                     if b.get("status") == "claim":
                         return self._send(200, team.claim(me, b["task_id"], None, proj))
                     return self._send(200, team.move(me, b["task_id"], b["status"], b.get("note", ""), None, proj))
+                if u.path == "/team/post":
+                    from wren import team
+                    me = b.get("me") or engine.cfg.get("team", {}).get("me")
+                    text = str(b["text"]).strip()
+                    if not text:
+                        raise ValueError("empty message")
+                    return self._send(200, team.post(me, text[:2000], b.get("channel") or "general", None, b.get("task_id"),
+                                                     p or engine.default_project))
                 if u.path == "/team/comment":
                     from wren import team
                     me = b.get("me") or engine.cfg.get("team", {}).get("me")
@@ -299,10 +374,12 @@ def make_handler(engine: Engine, token: str):
     return H
 
 
-def serve(project=None, port: int | None = None, quiet: bool = False) -> ThreadingHTTPServer:
+def serve(project=None, port: int | None = None, quiet: bool = False, bind: str = "127.0.0.1",
+          allowed_hosts=()) -> ThreadingHTTPServer:
     engine = Engine(project)
-    port = port or int(engine.cfg.get("port", 7373))
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(engine, config.token()))
+    engine.share_urls = {}
+    port = int(engine.cfg.get("port", 7373)) if port is None else port  # 0 = any free port (tests)
+    srv = ThreadingHTTPServer((bind, port), make_handler(engine, config.token(), allowed_hosts))
     srv.engine = engine  # type: ignore[attr-defined]
     if not quiet:
         print(f"Wren engine on http://127.0.0.1:{port}  ·  project: {engine.default_project}")

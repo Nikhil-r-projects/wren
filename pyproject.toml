@@ -21,4 +21,4 @@ wren = "wren.cli:main"
 packages = ["wren"]
 
 [tool.setuptools.package-data]
-wren = ["data/*", "data/cat/*"]
+wren = ["data/*", "data/cat/*", "data/app/*", "data/app/fonts/*"]

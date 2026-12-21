@@ -103,6 +103,33 @@ AI agents get the same moves over MCP (`team_board`, `team_claim`, `team_post`, 
 `team_activity`), and `AGENTS.md` tells them to claim first and finish at review. Idea credit: ProBu
 ("your team and AI, on the same page").
 
+## The Wren app — laptop and phone
+
+```bash
+wren app                # opens on this laptop
+wren app --lan          # phones on the same Wi-Fi can join (scan the QR code under Connect phone)
+wren app --tunnel       # https link for phones anywhere, installable like an app (needs free cloudflared)
+```
+
+One page for the whole team, with the hackathon clock as a tape measure across the top:
+
+- **Today**: your next task with one-tap Claim / Send for review, what's waiting on you, who's on what.
+- **Board**: To do → In progress → In review → Done. Drag on the laptop, swipe on the phone. Agents can send
+  work for review; only a person marks it done.
+- **Chat**: channels per role (#general, #backend, …). Agent progress notes land here too.
+- **Docs**: TEAM.md, everyone's task list, the feed and `docs/` — read-only, nothing else in the repo is exposed.
+- **Map**: who builds each endpoint and who calls it, drawn from the contract.
+- **Ask Wren**: questions about your code; on the laptop, answers open the file in VS Code.
+- **Mishti** (laptop only): sits on the tape at "now", walks along as time passes, purrs when a task is done,
+  sits up when something needs review, naps when the team goes quiet. Click to pet her.
+
+Install it: Chrome/Edge menu, then **Install app** on the laptop; **Add to Home screen** on Android; Safari, Share, then
+**Add to Home Screen** on iPhone. Without a running engine the app opens a demo team, so anyone can try it.
+
+Safety: the page's files are public, but every API call needs your key (`~/.wren/token`, compared in constant
+time). `--lan` only answers on your Wi-Fi address; unknown hosts get 403. Docs serves only the listed markdown.
+Plain `http` on Wi-Fi is fine at a hackathon table; use `--tunnel` for https.
+
 ## DebtSight — technical debt, whole repo
 `wren debt` (or Mishti → Tech-debt scan) scans every file: complexity, nesting and long functions per language,
 copy-paste across files, risky calls (eval/exec, pickle, SQL built from strings, TLS off, hard-coded keys — redacted),
