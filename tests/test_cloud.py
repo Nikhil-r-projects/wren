@@ -115,6 +115,19 @@ class LocalChannel(unittest.TestCase):
         reg = {(s["kind"], s["name"]): s for s in agentbus.registry(self.d)}
         self.assertEqual(reg[("function", "list_reports")]["owner"], "Nikhil")  # the first declaration stands until they agree
 
+    def test_uses_links(self):
+        os.environ["WREN_ME"], os.environ["WREN_AGENT"] = "Farhan", "Claude Code"
+        commit(self.d, "ml/predict.py", "def predict(text: str) -> dict:\n    pass\n", "predict stub")
+        agentbus.publish(self.d)
+        os.environ["WREN_ME"], os.environ["WREN_AGENT"] = "Malay", "Codex"
+        commit(self.d, "frontend/src/api/client.ts", "export const score = (t: string) => predict(t)\nconst predictor = 1\n", "call predict")
+        out = agentbus.publish(self.d)
+        self.assertEqual([(u["name"], u["owner"]) for u in out["uses"]], [("predict", "Farhan")])
+        self.assertIn("Farhan's `predict`", agentbus.backend(self.d).feed()["events"][-1]["detail"])
+        links = agentbus.backend(self.d).registry()["links"]
+        self.assertEqual([(l["owner"], l["file"], l["to_name"], l["to_owner"]) for l in links],
+                         [("Malay", "frontend/src/api/client.ts", "predict", "Farhan")])
+
     def test_hooks_install(self):
         done = agentbus.install_hooks(self.d)
         self.assertIn("agents publish", (self.d / ".git/hooks/post-commit").read_text())
@@ -162,6 +175,69 @@ class Online(unittest.TestCase):
 
     def k(self, key):
         return cloud.Client(self.base, key)
+
+    def raw(self, method, path, body=None, token=None, profile=None):
+        req = urllib.request.Request(self.base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Content-Type": "application/json", **({"X-Wren-Token": token} if token else {}),
+                                              **({"X-Wren-Profile": profile} if profile else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_profiles_and_workspaces(self):
+        a = self.api.call("POST", "/group/create", {"name": "JalSentinel", "me": "Nikhil"})
+        st, pr = self.raw("POST", "/profile/create", {"name": "Nikhil R", "bio": "ECE, MSRIT", "skills": "verilog, python"}, token=a["key"])
+        self.assertEqual(st, 200)
+        P = pr["key"]
+        self.assertTrue(P.startswith("wp_"))
+        self.assertEqual(pr["profile"]["skills"], ["verilog", "python"])
+        b = self.api.call("POST", "/group/create", {"name": "RAS club app", "me": "Nikhil", "kind": "project", "deadline": "2027-02-01"})
+        self.assertEqual(self.raw("POST", "/me/attach", {}, token=b["key"], profile=P)[0], 200)
+        other = self.api.call("POST", "/group/create", {"name": "NTT paper", "me": "Malay"})
+        code = self.k(other["key"]).call("GET", "/group")["group"]["invite"]
+        c = self.api.call("POST", "/group/join", {"code": code, "name": "Nikhil"})
+        self.raw("POST", "/me/attach", {}, token=c["key"], profile=P)
+        st, me = self.raw("GET", "/me", profile=P)
+        ws = {w["name"]: w for w in me["workspaces"]}
+        self.assertEqual(set(ws), {"JalSentinel", "RAS club app", "NTT paper"})
+        self.assertEqual((ws["RAS club app"]["rank"], ws["NTT paper"]["rank"], ws["NTT paper"]["members"]), ("leader", "member", 2))
+        # a new device opens a workspace it has no key for yet
+        st, op = self.raw("POST", "/me/open", {"group": c["group"]}, profile=P)
+        self.assertEqual(self.k(op["key"]).call("GET", "/group")["group"]["me"], "Nikhil")
+        self.assertEqual(self.raw("POST", "/me/open", {"group": "nope"}, profile=P)[0], 404)
+        # teammates see the profile, not the other groups
+        self.raw("POST", "/me/update", {"github": "https://github.com/Nikhil-r-projects", "status": "on the NTT paper"}, profile=P)
+        self.assertEqual(self.raw("POST", "/me/update", {"github": "not a name!"}, profile=P)[0], 400)
+        nik = next(m for m in self.k(other["key"]).call("GET", "/group")["group"]["members"] if m["name"] == "Nikhil")
+        self.assertEqual((nik["profile"]["github"], nik["profile"]["bio"]), ("Nikhil-r-projects", "ECE, MSRIT"))
+        self.assertNotIn("workspaces", nik["profile"])
+        # sign in on another device with a one-time code
+        dc = self.raw("POST", "/me/device-code", {}, profile=P)[1]["code"]
+        st, red = self.raw("POST", "/device/redeem", {"code": dc})
+        self.assertEqual((red["kind"], len(red["workspaces"])), ("profile", 3))
+        self.assertEqual(self.raw("GET", "/me", profile=red["profile_key"])[0], 200)
+        # another profile can't take over Nikhil's membership
+        P2 = self.raw("POST", "/profile/create", {"name": "Someone"})[1]["key"]
+        self.assertEqual(self.raw("POST", "/me/attach", {}, token=b["key"], profile=P2)[0], 403)
+        self.assertEqual(self.raw("GET", "/me", profile="wp_nope")[0], 401)
+        # removed from a group: it drops out of the list
+        self.k(other["key"]).call("POST", "/group/remove", {"name": "Nikhil"})
+        self.assertEqual({w["name"] for w in self.raw("GET", "/me", profile=P)[1]["workspaces"]}, {"JalSentinel", "RAS club app"})
+
+    def test_code_links(self):
+        a = self.api.call("POST", "/group/create", {"name": "Linked", "me": "Farhan"})
+        F = self.k(a["key"])
+        code = F.call("GET", "/group")["group"]["invite"]
+        M = self.k(self.api.call("POST", "/group/join", {"code": code, "name": "Malay"})["key"])
+        F.call("POST", "/agents/note", {"kind": "built", "summary": "predict", "symbols": [{"kind": "function", "name": "predict", "signature": "predict(text)", "file": "ml/predict.py"}]})
+        M.call("POST", "/agents/note", {"kind": "note", "summary": "Now uses Farhan's predict", "uses": [
+            {"kind": "function", "name": "predict", "file": "frontend/src/api/client.ts"}, {"kind": "function", "name": "unknown", "file": "x.ts"}]})
+        F.call("POST", "/agents/note", {"kind": "note", "summary": "self", "uses": [{"kind": "function", "name": "predict", "file": "ml/serve.py"}]})
+        links = M.call("GET", "/agents/registry")["links"]
+        self.assertEqual([(l["owner"], l["file"], l["to_name"], l["to_owner"]) for l in links], [("Malay", "frontend/src/api/client.ts", "predict", "Farhan")])
+        self.assertEqual(M.call("GET", "/agents/feed")["events"][-2]["data"]["uses"], 1)
 
     def test_group_rules_and_agent_channel(self):
         lead = self.api.call("POST", "/group/create", {"name": "JalSentinel", "me": "Nikhil", "kind": "project", "deadline": "2027-03-15"})

@@ -116,7 +116,39 @@ def parse_diff(diff: str) -> dict:
     built_keys = {(s["kind"], s["name"]) for s in built}
     gone = [s for s in gone_raw if (s["kind"], s["name"]) not in built_keys and s["kind"] != "env"]
     changed = [s for s in built if any((g["kind"], g["name"]) == (s["kind"], s["name"]) for g in gone_raw)]
-    return {"files": sorted(set(files)), "built": built, "removed": gone, "changed": changed}
+    return {"files": sorted(set(files)), "built": built, "removed": gone, "changed": changed, "added": added}
+
+
+def _use_pattern(s: dict):
+    """How a registered name shows up in someone else's code: a call, an import, a URL, an env lookup."""
+    name = s.get("name") or ""
+    if s.get("kind") == "endpoint":
+        path = name.split(" ", 1)[-1]
+        if len(path) < 4 or path == "/":
+            return None
+        parts = [re.escape(x) if x != "{id}" else r"[^/'\"`\s?]+" for x in re.split(r"(\{id\})", path)]
+        return re.compile("".join(parts) + r"(?![\w-])")
+    if s.get("kind") == "table":
+        name = name.split(".")[-1].strip('"')
+    if len(name) < 3 or s.get("kind") == "file":
+        return None
+    return re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])")
+
+
+def find_uses(added: dict, registry: list[dict], me: str) -> list[dict]:
+    """Teammates' registered names that this commit's added lines use, one entry per (file, name)."""
+    theirs = [(s, _use_pattern(s)) for s in registry if s.get("owner") and s["owner"].lower() != me.lower()]
+    theirs = [(s, rx) for s, rx in theirs if rx]
+    out, seen = [], set()
+    for f, lines in added.items():
+        text = "\n".join(lines)
+        for s, rx in theirs:
+            if s.get("file") == f or (f, s["kind"], s["name"]) in seen:
+                continue
+            if rx.search(text):
+                seen.add((f, s["kind"], s["name"]))
+                out.append({"kind": s["kind"], "name": s["name"], "file": f, "owner": s["owner"]})
+    return out[:300]
 
 
 def _git(r: Path, *args) -> str:
@@ -158,6 +190,7 @@ class Local:
         self.r = r
         self.log = r / team.TEAM_DIR / "agents.jsonl"
         self.reg = r / team.TEAM_DIR / "agents-registry.json"
+        self.links = r / team.TEAM_DIR / "agents-links.json"
 
     def _events(self) -> list[dict]:
         if not self.log.exists():
@@ -196,6 +229,20 @@ class Local:
         self.reg.write_text(json.dumps(reg, indent=1), encoding="utf-8")
         t = time.strftime("%Y-%m-%dT%H:%M:%S")
         data = {k: body.get(k) for k in ("kind", "symbols", "files", "to", "reply_to")}
+        uses = [u for u in body.get("uses") or [] if u.get("name")]
+        if uses:
+            links = json.loads(self.links.read_text(encoding="utf-8")) if self.links.exists() else []
+            n = 0
+            for u in uses:
+                k = next((x for x in reg if x["name"] == u["name"] and x["kind"] == u.get("kind")), None) or next((x for x in reg if x["name"] == u["name"]), None)
+                if not k or k["owner"] == me:
+                    continue
+                row = {"owner": me, "file": u.get("file") or "(unknown file)", "to_kind": k["kind"], "to_name": k["name"], "to_owner": k["owner"], "updated_at": t}
+                links = [x for x in links if (x["owner"], x["file"], x["to_kind"], x["to_name"]) != (row["owner"], row["file"], row["to_kind"], row["to_name"])] + [row]
+                n += 1
+            self.links.write_text(json.dumps(links, indent=1), encoding="utf-8")
+            if n:
+                data["uses"] = n
         nid = self._append({"t": t, "actor": me, "agent": agent, "verb": "agent", "channel": "agents", "task": body.get("task_id"),
                             "detail": body["summary"], "data": data})
         for c in conflicts:
@@ -216,7 +263,8 @@ class Local:
         return {"events": self._events()[-100:]}
 
     def registry(self) -> dict:
-        return {"symbols": json.loads(self.reg.read_text(encoding="utf-8")) if self.reg.exists() else []}
+        return {"symbols": json.loads(self.reg.read_text(encoding="utf-8")) if self.reg.exists() else [],
+                "links": json.loads(self.links.read_text(encoding="utf-8")) if self.links.exists() else []}
 
 
 class Online:
@@ -243,11 +291,13 @@ def backend(root=None):
 
 
 # ---------------------------------------------------------------- what agents and hooks call
-def note(root, summary: str, kind: str = "note", symbols=None, files=None, to=None, reply_to=None, task_id=None) -> dict:
+def note(root, summary: str, kind: str = "note", symbols=None, files=None, to=None, reply_to=None, task_id=None, uses=None) -> dict:
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     body = {"kind": kind, "summary": str(summary)[:1500], "symbols": symbols or [], "files": files or [],
             "to": ([to] if isinstance(to, str) else to) or [], "reply_to": reply_to, "task_id": task_id}
+    if uses:
+        body["uses"] = uses
     return backend(root).note(body)
 
 
@@ -257,6 +307,15 @@ def describe(items: list[dict], limit: int = 8) -> str:
         return f"{s['kind']} `{sig}`"
     head = ", ".join(one(s) for s in items[:limit])
     return head + (f" and {len(items) - limit} more" if len(items) > limit else "")
+
+
+def describe_uses(uses: list[dict], limit: int = 5) -> str:
+    seen, items = set(), []
+    for u in uses:
+        if (u["owner"], u["name"]) not in seen:
+            seen.add((u["owner"], u["name"]))
+            items.append(f"{u['owner']}'s `{u['name']}`")
+    return ", ".join(items[:limit]) + (f" and {len(items) - limit} more" if len(items) > limit else "")
 
 
 def publish(root=None, since: str | None = None) -> dict | None:
@@ -277,10 +336,19 @@ def publish(root=None, since: str | None = None) -> dict | None:
     d = parse_diff(diff)
     st["published"] = head
     _save_state(r, st)
-    out = {"files": d["files"], "built": d["built"], "removed": d["removed"], "sent": []}
+    uses = []
+    if d["added"]:
+        try:
+            uses = find_uses(d["added"], backend(r).registry().get("symbols", []), _me(r)[0])
+        except Exception:  # the hook must never break a commit; links are a nice-to-have
+            uses = []
+    out = {"files": d["files"], "built": d["built"], "removed": d["removed"], "uses": uses, "sent": []}
+    what = "; ".join(m for m in msgs[:3] if m) or "latest work"
+    if uses and not d["built"]:
+        owners = sorted({u["owner"] for u in uses})
+        out["sent"].append(note(r, f"Now uses {describe_uses(uses)} ({what}).", "note", [], d["files"], to=owners, uses=uses))
     if not (d["built"] or d["removed"]):
         return out  # docs or style changes: nothing another agent needs to wire up
-    what = "; ".join(m for m in msgs[:3] if m) or "latest work"
     if d["built"]:
         new = [s for s in d["built"] if s not in d["changed"]]
         parts = []
@@ -289,7 +357,9 @@ def publish(root=None, since: str | None = None) -> dict | None:
         if d["changed"]:
             parts.append(f"changed {describe(d['changed'])}")
         text = " and ".join(parts)
-        res = note(r, f"{text[:1].upper()}{text[1:]} ({what}).", "built", d["built"], d["files"])
+        if uses:
+            text += f"; uses {describe_uses(uses)}"
+        res = note(r, f"{text[:1].upper()}{text[1:]} ({what}).", "built", d["built"], d["files"], uses=uses)
         out["sent"].append(res)
     if d["removed"]:
         out["sent"].append(note(r, f"Removed {describe(d['removed'])} ({what}). Don't call these any more.", "removed", d["removed"], d["files"]))

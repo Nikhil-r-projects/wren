@@ -37,9 +37,11 @@
   }
   const initials = (n) => (n || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
   const tint = (n) => String([...(n || "")].reduce((a, c) => a + c.charCodeAt(0), 0) % 5);
+  const avatarColor = (n) => { const m = state.group && state.group.members.find((x) => x.name === n); const c = m && m.profile && m.profile.color;
+    return Number.isInteger(c) && c >= 0 && c < 5 ? c : +tint(n); };
   const avatar = (name, agent, small) => agent
     ? h("span", { class: "av ai" + (small ? " sm" : ""), title: `${agent} (AI agent for ${name})`, text: "AI" })
-    : h("span", { class: "av" + (small ? " sm" : ""), "data-c": tint(name), title: name, text: initials(name) });
+    : h("span", { class: "av" + (small ? " sm" : ""), "data-c": avatarColor(name), title: name, text: initials(name) });
   const hhmm = (t) => { t = String(t || ""); if (/(Z|[+-]\d\d:\d\d)$/.test(t)) { const d = new Date(t); if (!isNaN(d)) return d.toTimeString().slice(0, 5); } return t.slice(11, 16); };
   const ICONS = {
     today: "M4 11.5 12 5l8 6.5V20h-5v-5H9v5H4z",
@@ -47,7 +49,7 @@
     chat: "M4 5h16v11H9l-5 4z",
     group: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.6 3.2-6 6.5-6s5.9 2.4 6.5 6M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.3c1.9.8 3.1 2.8 3.5 5.7",
     docs: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
-    map: "M5 6h5v4H5zM14 4h5v4h-5zM14 16h5v4h-5zM10 8h2v10h2M12 6h2",
+    canvas: "M4 5h6v5H4zM14 14h6v5h-6zM14 5h6v5h-6zM10 7.5h4M7 10v6.5h7",
     ask: "M12 3a8 8 0 1 0 4.5 14.6L21 20l-1.6-4.2A8 8 0 0 0 12 3zM9.5 9.5a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.8.6-.8 1.1M12 15.6v.1",
     agents: "M7 8h10v9H7zM12 4v4M9.5 12v.1M14.5 12v.1M4 12h3M17 12h3M10 15h4",
   };
@@ -109,7 +111,8 @@
     const card = h("div", { class: "paper taped clock-card" });
     c.append(card);
     const title = h("div", { class: "group-name" }, h("span", { class: "label", text: g ? (g.kind === "project" ? "Project" : "Hackathon") : "Team" }),
-      h("strong", { text: g ? g.name : (state.plan && state.plan.idea) || "Wren" }));
+      h("strong", { text: g ? g.name : (state.plan && state.plan.idea) || "Wren" }),
+      canSwitch() && g ? h("button", { class: "switch-ws", type: "button", onclick: workspacesSheet }, "Switch") : null);
     if (!hk) {
       card.append(title, h("p", { class: "muted", style: "margin:6px 0 4px" }, g && g.kind === "project"
         ? (g.description || "No deadline set. The leader can add one in Group info.")
@@ -164,7 +167,7 @@
   }
 
   // ---------------------------------------------------------------- nav
-  const VIEWS = [["today", "Today"], ["board", "Board"], ["chat", "Chat"], ["agents", "Agents"], ["group", "Group"], ["docs", "Docs"], ["map", "Map"], ["ask", "Ask Wren"]];
+  const VIEWS = [["today", "Today"], ["board", "Board"], ["chat", "Chat"], ["agents", "Agents"], ["group", "Group"], ["docs", "Docs"], ["canvas", "Canvas"], ["ask", "Ask Wren"]];
   const PHONE = ["today", "board", "chat", "agents", "group"];
   function renderNav() {
     const count = { today: waitingOnMe().length, board: state.board.review.length, group: (G().requests || []).length, agents: state.agentAlerts || 0 };
@@ -307,7 +310,7 @@
       })),
       h("section", { class: "today-tl" }, h("h2", { class: "sec", text: "Timeline" }), h("ol", { class: "tl" }, timelineList(12))));
     if (!window.matchMedia("(min-width:1024px)").matches) p.append(h("div", { class: "row", style: "margin-top:28px" },
-      B("Settings", settings, "quiet small"), B("Ask Wren", () => go("ask"), "quiet small"), B("Docs", () => go("docs"), "quiet small"), B("Team map", () => go("map"), "quiet small")));
+      B("Settings", settings, "quiet small"), B("Ask Wren", () => go("ask"), "quiet small"), B("Docs", () => go("docs"), "quiet small"), B("Canvas", () => go("canvas"), "quiet small")));
     return p;
   }
 
@@ -394,7 +397,9 @@
     const held = allTasks().filter((t) => holder(t) === m.name && t.status !== "done");
     openSheet(h("div", { class: "row" }, avatar(m.name), h("div", {}, h("h2", { id: "sheetTitle", text: m.name + (self ? " (you)" : "") }),
       h("div", { class: "row" }, h("span", { class: "badge " + T, text: RANK[T] }), m.area ? h("span", { class: "muted", text: m.area }) : null))),
+      m.profile ? profileCard(m.profile) : null,
       h("p", { class: "muted", text: `${held.length ? `Working on ${held.map((t) => t.id).join(", ")}. ` : ""}Joined ${String(m.joined || "").slice(0, 10)}${m.linked === false ? ", hasn't opened the app on a device yet" : ""}.` }),
+      self && S.hasProfile ? B("Edit your profile", profileSheet, "quiet small") : null,
       acts.length ? h("div", { class: "actions" }, acts) : h("p", { class: "muted", text: T === "leader" ? "The leader runs the group." : "Only admins can change someone's role." }));
   }
   function editInfo() {
@@ -436,7 +441,7 @@
       h("section", { class: "paper taped ghead" }, h("div", { class: "gicon", "aria-hidden": "true", text: initials(g.name) }),
         h("h1", { text: g.name }), h("div", { class: "label", style: "margin-top:6px", text: `${g.kind === "project" ? "Project" : "Hackathon"} group  ${g.members.length} members${g.deadline ? `  due ${g.deadline}` : ""}` }),
         g.description ? h("p", { text: g.description }) : null,
-        h("div", { class: "row" }, g.can.edit_info ? B("Edit info", editInfo, "quiet small") : null, B("Docs", () => go("docs"), "quiet small"), B("Team map", () => go("map"), "quiet small"))),
+        h("div", { class: "row" }, g.can.edit_info ? B("Edit info", editInfo, "quiet small") : null, B("Docs", () => go("docs"), "quiet small"), B("Canvas", () => go("canvas"), "quiet small"))),
       (g.requests || []).length ? h("section", { class: "paper gsec" }, h("h2", {}, "Waiting to join", h("span", { class: "n", text: g.requests.length })),
         g.requests.map((q) => h("div", { class: "mem" }, avatar(q.name), h("div", { class: "who" }, h("strong", { text: q.name }), h("small", { text: q.area || "asked to join" })),
           B("Approve", () => groupAct("/group/request", { id: q.id, approve: true }, `${q.name} joined`), "small"),
@@ -560,33 +565,16 @@
     return root;
   }
 
-  function viewMap() {
-    const p = state.plan || {}, mods = p.modules || [], eps = p.endpoints || [];
-    if (!mods.length) return page("Map", "", h("div", { class: "empty", text: "No API contract yet. Hackathon groups get one from `wren team init`; it draws who builds and calls each endpoint." }));
-    const legend = h("div", { class: "legend" }, h("span", {}, h("i", {}), "builds it"), h("span", {}, h("i", { class: "use" }), "calls it"));
-    const W = 900, H = Math.max(mods.length * 96, eps.length * 58) + 30;
-    const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Which teammate builds and calls each endpoint" });
-    const mY = (i) => 20 + i * ((H - 40) / mods.length) + ((H - 40) / mods.length - 76) / 2, eY = (i) => 20 + i * ((H - 40) / eps.length) + ((H - 40) / eps.length - 40) / 2;
-    const modPos = {}; mods.forEach((m, i) => (modPos[m.name] = { x: 250, y: mY(i) + 38 }));
-    const links = s("g", {});
-    eps.forEach((e, i) => {
-      const y = eY(i) + 20, x = 560, o = modPos[e.owner];
-      if (o) links.append(s("path", { class: "own", d: `M${o.x} ${o.y - 8} C ${o.x + 150} ${o.y - 8}, ${x - 150} ${y - 4}, ${x} ${y - 4}` }));
-      (e.consumers || []).filter((c) => c !== e.owner).forEach((c) => { const m = modPos[c]; if (m) links.append(s("path", { class: "use", d: `M${m.x} ${m.y + 10} C ${m.x + 150} ${m.y + 10}, ${x - 150} ${y + 6}, ${x} ${y + 6}` })); });
-    });
-    svg.append(links);
-    mods.forEach((m, i) => svg.append(s("g", { class: "mod" }, s("rect", { x: 30, y: mY(i), width: 220, height: 76, rx: 4 }),
-      s("text", { x: 46, y: mY(i) + 28, class: "t" }, `${m.owner}`), s("text", { x: 46, y: mY(i) + 49, class: "sub" }, m.name),
-      s("text", { x: 46, y: mY(i) + 66, class: "sub" }, (m.paths || []).join(", ").slice(0, 28)))));
-    eps.forEach((e, i) => svg.append(s("g", { class: "ep" }, s("rect", { x: 560, y: eY(i), width: 310, height: 40, rx: 3 }),
-      s("text", { x: 574, y: eY(i) + 25, class: "meth", fill: e.method === "GET" ? "#2F6F8C" : "#B8441F" }, e.method),
-      s("text", { x: 622, y: eY(i) + 25 }, e.path), s("title", {}, `${e.id}() — built by ${e.owner}, called by ${(e.consumers || []).join(", ")}`))));
-    const list = h("div", { class: "map-list" }, h("h2", { class: "sec", text: "People" }), mods.map((m) => h("div", { class: "m" }, h("strong", { text: `${m.owner}, ${m.name}` }),
-      h("p", { text: `Owns ${(m.paths || []).join(", ")}` }), h("p", { text: m.does || "" }))),
-      h("h2", { class: "sec", text: "Endpoints" }), eps.map((e) => h("div", { class: "m" }, h("strong", {}, h("code", { text: `${e.method} ${e.path}` })),
-        h("p", { text: `Built by ${(mods.find((m) => m.name === e.owner) || {}).owner || e.owner}, called by ${(e.consumers || []).join(" and ")}. Function: ${e.id}()` }))));
-    return page("Map", "Who builds which endpoint, and who calls it. If two arrows meet on one endpoint, those people talk before changing it.",
-      legend, h("div", { class: "paper map", style: "padding:10px" }, svg), list);
+  async function viewCanvas() {
+    const [feed, reg] = await Promise.all([api("GET", "/agents/feed?limit=200").catch(() => ({ events: [] })), api("GET", "/agents/registry").catch(() => ({ symbols: [], links: [] }))]);
+    const mems = state.group ? state.group.members : members().map((m) => ({ name: m.name, area: m.role, rank: "member" }));
+    const data = { members: mems, symbols: reg.symbols || [], links: reg.links || [], events: (feed.events || []).concat(state.events.filter((e) => e.agent)),
+      tasks: allTasks(), plan: state.plan || {} };
+    const empty = !data.symbols.length && !data.links.length && !(data.plan.endpoints || []).length;
+    return h("div", { class: "page wide" }, h("div", { class: "page-head" }, h("h1", { text: "Canvas" }), S.mode === "demo" ? h("span", { class: "mode-flag", text: "Demo team" }) : null,
+        h("p", { text: "Your project as cards and connections. Drag to move, scroll or pinch to zoom, click a card to see what it connects to." })),
+      empty ? h("div", { class: "empty", style: "margin-bottom:12px" }, "The Code level fills in once agents are connected: every commit adds what it built and whose code it uses. ", B("Connect your agent", () => go("agents"), "quiet small")) : null,
+      window.WrenCanvas.view({ h, B, toast, openSheet, avatarColor, data, groupId: (state.group && state.group.id) || "local", openTask: (id) => openTask(id) }));
   }
 
   function viewAsk() {
@@ -615,6 +603,76 @@
     await api("POST", "/reveal", { file: r.file, line: r.line || 1, note: r.label }); toast(`Opened ${r.label} in VS Code`);
   }
 
+  // ---------------------------------------------------------------- profile and workspaces: one person, many groups
+  const canSwitch = () => !!(S.switchTo && S.hasProfile);
+  function profileCard(p) {
+    const gh = p.github ? h("a", { href: `https://github.com/${encodeURIComponent(p.github)}`, target: "_blank", rel: "noopener noreferrer", text: `github.com/${p.github}` }) : null;
+    return h("div", { class: "pcard" }, p.status ? h("p", { class: "pstatus" }, h("mark", { text: p.status })) : null,
+      p.bio ? h("p", { style: "margin:4px 0", text: p.bio }) : null,
+      (p.skills || []).length ? h("div", { class: "chips" }, p.skills.map((k) => h("span", { class: "skill", text: k }))) : null, gh ? h("p", { style: "margin:6px 0 0" }, gh) : null);
+  }
+  async function loadMe() { try { return await S.me("GET", "/me"); } catch (e) { if (e.status !== 401) toast(e.message); return null; } }
+  async function workspacesSheet() {
+    openSheet(h("h2", { id: "sheetTitle", text: "Your workspaces" }), h("p", { class: "muted", text: "Loading…" }));
+    const me = await loadMe(); if (!me) return;
+    const cur = (state.group && state.group.id) || S.workspace;
+    const card = (w) => { const here = w.current || w.group === cur;
+      const bits = [w.open ? `${w.open} open` : "nothing open", w.review ? `${w.review} to review` : null, w.requests ? `${w.requests} waiting to join` : null].filter(Boolean).join(", ");
+      return h("button", { class: "ws" + (here ? " here" : ""), type: "button", "aria-current": here ? "true" : null,
+          onclick: async () => { if (here) { closeSheet(); return; } try { toast(`Opening ${w.name}`); await S.switchTo(w.group); } catch (e) { toast(e.message); } } },
+        h("span", { class: "gicon sm", "aria-hidden": "true", text: initials(w.name) }),
+        h("span", { class: "who" }, h("strong", { text: w.name }), h("small", { text: `${w.kind === "project" ? "Project" : "Hackathon"}, ${w.members} people${w.deadline ? `, due ${w.deadline}` : w.left ? `, ${w.left} left` : ""}` }),
+          h("small", { class: "wsbits", text: `You're ${w.me}${w.rank !== "member" ? ` (${RANK[w.rank].toLowerCase()})` : ""}. ${bits[0].toUpperCase()}${bits.slice(1)}.` })),
+        here ? h("span", { class: "badge here", text: "Open now" }) : h("span", { class: "go", "aria-hidden": "true", text: "\u2192" })); };
+    const joinIn = h("input", { id: "joinLink", placeholder: "Paste an invite link", "aria-label": "Invite link" });
+    openSheet(h("span", { class: "hand", text: "your projects," }), h("h2", { id: "sheetTitle", text: "Your workspaces" }),
+      h("div", { class: "row", style: "margin:6px 0 12px" }, avatar(me.profile.name), h("div", {}, h("strong", { text: me.profile.name }), h("br"), h("small", { class: "muted", text: me.profile.status || "No status" })),
+        B("Profile", profileSheet, "quiet small")),
+      h("div", { class: "wslist" }, me.workspaces.length ? me.workspaces.map(card) : h("p", { class: "muted", text: "You're not in any group yet." })),
+      h("div", { class: "divider" }, h("span", { class: "label", text: "add another" })),
+      S.mode === "demo" ? h("p", { class: "muted", text: "In the real app you can start a new group here or join one with an invite link." })
+        : h("div", {}, h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); const m = joinIn.value.match(/#join=([^&\s]+)/) || [null, joinIn.value.trim()]; if (!m[1]) return;
+            location.href = `${location.pathname}#join=${encodeURIComponent(decodeURIComponent(m[1]))}`; location.reload(); } }, joinIn, h("button", { class: "btn small", type: "submit" }, "Join")),
+          h("div", { class: "row", style: "margin-top:10px" }, B("Start a new group", () => { closeSheet(); bare(viewCreate()); }, "quiet small"))));
+  }
+  async function profileSheet() {
+    const me = await loadMe(); if (!me) return; const p = me.profile;
+    let color = Number.isInteger(p.color) ? p.color : +tint(p.name);
+    const name = h("input", { id: "pName", value: p.name, maxlength: "40" }), status = h("input", { id: "pStatus", value: p.status || "", maxlength: "80", placeholder: "What you're on right now" });
+    const bio = h("textarea", { id: "pBio", rows: 3, maxlength: "280", placeholder: "Your branch, what you're good at, how to reach you" }); bio.value = p.bio || "";
+    const skills = h("input", { id: "pSkills", value: (p.skills || []).join(", "), placeholder: "verilog, react, python" }), gh = h("input", { id: "pGithub", value: p.github || "", placeholder: "username" });
+    const sw = h("div", { class: "swatches", role: "radiogroup", "aria-label": "Your colour" }, [0, 1, 2, 3, 4].map((c) => h("button", { type: "button", role: "radio", class: "av", "data-c": c,
+      "aria-checked": String(c === color), "aria-label": `Colour ${c + 1}`, onclick: (e) => { color = c; sw.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(b === e.currentTarget))); } }, initials(p.name))));
+    const devices = S.mode === "demo" ? null : h("div", { class: "field" }, h("span", { text: "Sign in on another device" }),
+      h("p", { class: "muted", style: "margin:0 0 8px", text: "Opens all your groups there, not just this one. The code works once, for 15 minutes." }),
+      B("Get a sign-in code", async () => { try { const r = await S.me("POST", "/me/device-code", {}); const link = `${location.origin}${location.pathname}#device=${r.code.replace("-", "")}`;
+        openSheet(h("h2", { id: "sheetTitle", text: "Sign in on another device" }), h("div", { class: "invite" }, qrImg(link), h("div", {},
+          h("p", { style: "margin:0 0 6px", text: "Scan this on the other device, or open Wren there, choose I have a code, and enter:" }),
+          h("p", { class: "left-big", style: "font-size:30px", text: r.code }), h("p", { class: "muted", text: "Works once, for 15 minutes." })))); } catch (e) { toast(e.message); } }, "quiet small"));
+    openSheet(h("span", { class: "hand", text: "that's you," }), h("h2", { id: "sheetTitle", text: "Your profile" }),
+      h("p", { class: "muted", style: "margin:0 0 6px", text: `Teammates in all ${me.workspaces.length} of your groups see this. They never see which other groups you're in.` }),
+      h("label", { class: "field" }, h("span", { text: "Name" }), name), h("label", { class: "field" }, h("span", { text: "Status" }), status),
+      h("label", { class: "field" }, h("span", { text: "About you" }), bio), h("label", { class: "field" }, h("span", { text: "Skills, separated by commas" }), skills),
+      h("label", { class: "field" }, h("span", { text: "GitHub" }), gh), h("div", { class: "field" }, h("span", { text: "Your colour" }), sw),
+      B("Save profile", async () => { try { await S.me("POST", "/me/update", { name: name.value, status: status.value, bio: bio.value, skills: skills.value, github: gh.value, color });
+        toast("Profile saved"); closeSheet(); await refresh(); } catch (e) { toast(e.message); } }, "wide"), devices);
+  }
+  function renderWorkspaceButton() {
+    const slot = $("#wsSlot"); if (!slot) return;
+    slot.replaceChildren(canSwitch() && state.group ? h("button", { class: "wsbtn", type: "button", onclick: workspacesSheet, "aria-label": `Workspace: ${state.group.name}. Switch workspace` },
+      h("span", { class: "gicon sm", "aria-hidden": "true", text: initials(state.group.name) }), h("span", { class: "wsname", text: state.group.name }),
+      h("span", { class: "chev", "aria-hidden": "true", text: "\u21C5" })) : h("div", { class: "label brand-sub", text: "Team co-pilot" }));
+  }
+  // Online: make sure this device has a profile and that the group it's looking at is part of it.
+  async function syncProfile() {
+    if (!S.cloud || !state.group) return;
+    window.WrenStore.saveKey(window.WrenStore.LS.get("wren.cloud.key", ""), state.group.id);
+    if (!S.hasProfile) { await S.ensureProfile(state.group.me); return; }
+    const done = LS.get("wren.attached", []) || [];
+    if (done.includes(state.group.id)) return;
+    try { await S.me("POST", "/me/attach", {}); LS.set("wren.attached", [...done, state.group.id].slice(-50)); } catch (e) { /* belongs to another profile: leave it */ }
+  }
+
   // ---------------------------------------------------------------- settings
   let installEvt = null;
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; });
@@ -632,7 +690,9 @@
     openSheet(h("h2", { id: "sheetTitle", text: "Settings" }),
       h("div", { class: "field" }, h("span", { text: "You" }), h("div", { class: "row" }, state.me ? avatar(state.me) : null, h("strong", { text: state.me || "Not chosen" }),
         state.me && rankOf(state.me) ? h("span", { class: "badge " + rankOf(state.me), text: RANK[rankOf(state.me)] }) : null,
-        S.mode === "demo" ? B("Switch", () => whoAmI(false), "quiet small") : null)),
+        S.mode === "demo" ? B("Switch seat", () => whoAmI(false), "quiet small") : null, S.hasProfile ? B("Profile", profileSheet, "quiet small") : null)),
+      canSwitch() ? h("div", { class: "field" }, h("span", { text: "Workspaces" }), h("p", { class: "muted", style: "margin:0 0 8px", text: "Every group you're in, and what's waiting for you in each." }),
+        B("Switch workspace", workspacesSheet, "quiet small")) : null,
       h("label", { class: "field" }, h("span", { text: "Look" }), theme),
       S.cloud || S.mode === "demo" ? h("div", { class: "field" }, h("span", { text: "Your other devices" }),
         h("p", { class: "muted", style: "margin:0 0 8px" }, "Open Wren as you on your phone or another laptop. The code works once, for 15 minutes."),
@@ -724,7 +784,14 @@
       B("Try the demo team", () => { LS.set("wren.forceDemo", true); location.href = location.pathname; }, "quiet small")),
       ["Groups change.", "Links still work."], "Open a new invite link to join again.");
   }
-  function viewWelcome() {
+  async function viewWelcome() {
+    if (S.hasProfile && S.cloud) { const me = await loadMe();
+      if (me && me.workspaces.length) return welcome(h("div", { class: "paper taped" }, h("span", { class: "hand", text: `hi ${me.profile.name.split(" ")[0]},` }), h("h1", { text: "Pick a workspace" }),
+        h("div", { class: "wslist" }, me.workspaces.map((w) => h("button", { class: "ws", type: "button", onclick: async () => { try { await S.switchTo(w.group); } catch (e) { toast(e.message); } } },
+          h("span", { class: "gicon sm", "aria-hidden": "true", text: initials(w.name) }), h("span", { class: "who" }, h("strong", { text: w.name }), h("small", { text: `${w.open} open for you` })),
+          h("span", { class: "go", "aria-hidden": "true", text: "\u2192" })))),
+        h("div", { class: "divider" }, h("span", { class: "label", text: "or" })), B("Start a new group", () => bare(viewCreate()), "quiet small")),
+        ["All your projects.", "One profile."], "Switch between groups any time from the top of the app."); }
     return welcome(h("div", { class: "paper taped" }, h("span", { class: "hand", text: "welcome," }), h("h1", { text: "Start or join a team" }),
       h("p", { class: "muted", text: "Got an invite link from your team leader? Open it and you'll join their group. Otherwise start your own: you'll be its leader." }),
       B("Create a group", () => bare(viewCreate()), "wide"),
@@ -735,8 +802,8 @@
   }
   const codeIn = h("input", { id: "deviceCode", placeholder: "ABCD-EFGH", autocomplete: "one-time-code" });
   const codeBox = h("form", { class: "field", hidden: true, onsubmit: async (e) => { e.preventDefault();
-      try { const r = await S.pub("POST", "/device/redeem", { code: codeIn.value }); S.saveKey(r.key); location.reload(); } catch (x) { toast(x.message); } } },
-    h("span", { text: "Code from Settings on your other device" }), h("div", { class: "row" }, codeIn, h("button", { class: "btn small", type: "submit" }, "Link this device")));
+      try { await window.WrenStore.redeem(S, codeIn.value); location.hash = ""; location.reload(); } catch (x) { toast(x.message); } } },
+    h("span", { text: "Code from Settings or your profile on another device" }), h("div", { class: "row" }, codeIn, h("button", { class: "btn small", type: "submit" }, "Link this device")));
   function viewNeedsKey() {
     return welcome(h("div", { class: "paper taped" }, h("span", { class: "hand", text: "almost," }), h("h1", { text: "Open your invite link" }),
       h("p", { text: "This is a group's Wren. Ask the group leader or an admin for the invite link, or scan the QR code in their Group info." }),
@@ -749,13 +816,13 @@
   async function render() {
     const seq = ++renderSeq;
     document.querySelector(".app").classList.remove("bare");
-    renderNav(); renderClock(); renderTimeline();
-    const v = { today: viewToday, board: viewBoard, chat: viewChat, agents: viewAgents, group: viewGroup, docs: viewDocs, map: viewMap, ask: viewAsk }[state.view] || viewToday;
+    renderNav(); renderClock(); renderTimeline(); renderWorkspaceButton();
+    const v = { today: viewToday, board: viewBoard, chat: viewChat, agents: viewAgents, group: viewGroup, docs: viewDocs, canvas: viewCanvas, ask: viewAsk }[state.view] || viewToday;
     const node = await v();
     if (seq !== renderSeq) return;
     const keep = $("#view").scrollTop;
     $("#view").replaceChildren(node);
-    if (["today", "map", "group"].includes(state.view)) $("#view").scrollTop = keep;
+    if (["today", "group"].includes(state.view)) $("#view").scrollTop = keep;
   }
   async function bare(node) { renderSeq++; document.querySelector(".app").classList.add("bare"); $("#view").replaceChildren(await node); }
 
@@ -772,6 +839,7 @@
     await load(true);
     if (S.mode === "live" && !state.group) return bare(viewCreate());
     if (S.mode === "live" && state.group && !state.group.my_rank) { S.removed = true; return bare(viewRemoved()); }
+    await syncProfile();
     await render();
     if (S.mode === "demo" && (!state.me || !rankOf(state.me))) whoAmI(true);
     if (!started) startLoops();
@@ -785,7 +853,7 @@
       if (before !== JSON.stringify([state.board, state.events.length, state.group])) {
         renderNav(); renderTimeline();
         const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
-        if (!typing && $("#sheetWrap").hidden && !["ask", "docs", "agents"].includes(state.view)) render();
+        if (!typing && $("#sheetWrap").hidden && !["ask", "docs", "agents", "canvas"].includes(state.view)) render();
       }
     }, 5000);
     setInterval(() => !document.hidden && load(true).then(renderClock), 30000);
@@ -793,7 +861,7 @@
     window.addEventListener("resize", () => { if (Math.abs(window.innerWidth - lastW) > 80) { lastW = window.innerWidth; if (!document.querySelector(".app").classList.contains("bare")) render(); } });
   }
 
-  const fromHash = location.hash.replace(/^#\/?/, "");
+  const fromHash = location.hash.replace(/^#\/?/, "").replace(/^map$/, "canvas");
   if (VIEWS.some(([id]) => id === fromHash)) state.view = fromHash;
   await boot();
   if ("serviceWorker" in navigator && window.isSecureContext && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});

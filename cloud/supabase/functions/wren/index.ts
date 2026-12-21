@@ -10,7 +10,7 @@ const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "content-type, x-wren-token, authorization, apikey, x-client-info",
+  "Access-Control-Allow-Headers": "content-type, x-wren-token, x-wren-profile, authorization, apikey, x-client-info",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Max-Age": "86400",
 };
@@ -89,15 +89,64 @@ function can(d: Doc, n: string, a: string) {
 }
 const sys = (evs: Ev[], actor: string, text: string) => evs.push({ actor, verb: "group", detail: text, channel: "general" });
 
-async function issueKey(gid: string, name: string, kind = "person", label: string | null = null) {
+async function issueKey(gid: string, name: string, kind = "person", label: string | null = null, profile: string | null = null) {
   const key = (kind === "agent" ? "wa_" : "wm_") + rand(24);
-  const { error } = await db.from("keys").insert({ key_hash: await sha(key), group_id: gid, name, kind, label });
+  const { error } = await db.from("keys").insert({ key_hash: await sha(key), group_id: gid, name, kind, label, profile_id: profile });
   if (error) throw error;
   return key;
 }
 async function linkedNames(gid: string) {
   const { data } = await db.from("keys").select("name").eq("group_id", gid).eq("kind", "person");
   return new Set((data || []).map((r: Doc) => r.name.toLowerCase()));
+}
+
+// ---------------------------------------------------------------- profiles: one person across many groups
+// What teammates see of a profile. Which other groups someone is in is never shown to anyone but them.
+const pubProfile = (p: Doc) => ({ name: p.name, bio: p.bio || "", skills: p.skills || [], github: p.github || "", status: p.status || "", color: p.color ?? null });
+function cleanProfile(b: Doc, base: Doc = {}) {
+  const out: Doc = { ...base };
+  if (b.name !== undefined) out.name = cleanName(b.name);
+  if (b.bio !== undefined) out.bio = str(b.bio, 280).trim();
+  if (b.status !== undefined) out.status = str(b.status, 80).trim();
+  if (b.github !== undefined) { const g = str(b.github, 60).trim().replace(/^@|^https?:\/\/(www\.)?github\.com\//i, "").replace(/\/.*$/, "");
+    need(!g || /^[A-Za-z0-9-]{1,39}$/.test(g), "That doesn't look like a GitHub username.", 400); out.github = g; }
+  if (b.skills !== undefined) out.skills = (Array.isArray(b.skills) ? b.skills : String(b.skills).split(","))
+    .map((x: unknown) => str(x, 30).replace(/[<>`]/g, "").trim()).filter(Boolean).slice(0, 12);
+  if (b.color !== undefined) out.color = Number.isInteger(b.color) && b.color >= 0 && b.color < 5 ? b.color : null;
+  return out;
+}
+async function profileOf(req: Request): Promise<{ id: string; doc: Doc } | null> {
+  const k = req.headers.get("x-wren-profile") || "";
+  if (!/^wp_/.test(k)) return null;
+  const { data } = await db.from("profile_keys").select("profile_id").eq("key_hash", await sha(k)).maybeSingle();
+  if (!data) return null;
+  db.from("profile_keys").update({ last_used: now() }).eq("key_hash", await sha(k)).then(() => {});
+  const { data: p } = await db.from("profiles").select("id, doc").eq("id", data.profile_id).maybeSingle();
+  return p;
+}
+async function issueProfileKey(pid: string, label: string | null = null) {
+  const key = "wp_" + rand(24);
+  const { error } = await db.from("profile_keys").insert({ key_hash: await sha(key), profile_id: pid, label });
+  if (error) throw error;
+  return key;
+}
+// Every group this profile is in, with what's waiting there for its person. Groups it was removed from drop out.
+async function workspaces(pid: string) {
+  const { data } = await db.from("keys").select("group_id, name").eq("profile_id", pid).eq("kind", "person");
+  const seen = new Map<string, string>(); for (const r of data || []) if (!seen.has(r.group_id)) seen.set(r.group_id, r.name);
+  const out: Doc[] = [];
+  for (const [gid, name] of seen) {
+    const g = await loadGroup(gid).catch(() => null); if (!g) continue;
+    const m = mem(g.doc, name); if (!m) continue;
+    const d = g.doc, mine = allTasks(d).filter(([o, t]) => { const s = statusOf(t); return s !== "done" && ((t.claimed_by || "").toLowerCase() === m.name.toLowerCase() || (o === m.name && s === "todo")); });
+    const review = allTasks(d).filter(([o, t]) => statusOf(t) === "review" && o === m.name && (t.claimed_by || o) !== o).length;
+    const { data: last } = await db.from("events").select("t").eq("group_id", gid).order("id", { ascending: false }).limit(1);
+    const c = clock(d);
+    out.push({ group: gid, name: d.name, kind: d.kind, description: d.description || "", me: m.name, rank: m.rank, area: m.area || "", members: d.members.length,
+      open: mine.length, review, requests: ["leader", "admin"].includes(m.rank) ? (d.requests || []).filter((r: Doc) => r.status === "pending").length : 0,
+      deadline: d.deadline || null, left: c ? c.left : null, last: last?.[0]?.t || null });
+  }
+  return out.sort((a, b) => String(b.last || "").localeCompare(String(a.last || "")));
 }
 async function revoke(gid: string, name: string) { await db.from("keys").delete().eq("group_id", gid).ilike("name", name); }
 
@@ -111,9 +160,15 @@ function releaseTasks(d: Doc, name: string) {
 }
 
 async function view(gid: string, d: Doc, me: string) {
-  const linked = await linkedNames(gid);
+  const { data: ks } = await db.from("keys").select("name, profile_id").eq("group_id", gid).eq("kind", "person");
+  const linked = new Set((ks || []).map((r: Doc) => r.name.toLowerCase()));
+  const pidOf = new Map<string, string>(); for (const r of ks || []) if (r.profile_id) pidOf.set(r.name.toLowerCase(), r.profile_id);
+  const pids = [...new Set(pidOf.values())];
+  const { data: ps } = pids.length ? await db.from("profiles").select("id, doc").in("id", pids) : { data: [] };
+  const prof = new Map((ps || []).map((p: Doc) => [p.id, pubProfile(p.doc)]));
   const out: Doc = { id: gid, name: d.name, description: d.description, kind: d.kind, deadline: d.deadline, created: d.created, created_by: d.created_by, rules: d.rules,
-    members: d.members.map((m: Doc) => ({ ...m, linked: linked.has(m.name.toLowerCase()) })), leader: leader(d), me, my_rank: rank(d, me) || null };
+    members: d.members.map((m: Doc) => ({ ...m, linked: linked.has(m.name.toLowerCase()), profile: prof.get(pidOf.get(m.name.toLowerCase()) || "") || null })),
+    leader: leader(d), me, my_rank: rank(d, me) || null };
   out.can = Object.fromEntries(Object.keys(RULES).map((a) => [a, can(d, me, a)]));
   if (out.can.add_members) out.invite = d.invite ? `${gid}.${d.invite}` : null;  // the group id travels inside the code
   out.requests = isAdmin(d, me) ? (d.requests || []).filter((q: Doc) => q.status === "pending").map((q: Doc) => ({ id: q.id, name: q.name, area: q.area, t: q.t })) : [];
@@ -162,8 +217,17 @@ async function agentNote(gid: string, d: Doc, who: Who, b: Doc) {
   }
   if (kind === "removed" && symbols.length)
     for (const s of symbols) await db.from("symbols").delete().eq("group_id", gid).eq("kind", s.kind).eq("name", s.name).eq("owner", who.name);
+  // "uses": names from teammates' registry that this commit's code calls, by file. They draw the canvas's code links.
+  const uses = (Array.isArray(b.uses) ? b.uses : []).slice(0, 300).map((u: Doc) => ({ ...normSym(u), file: str(u?.file, 300) || "(unknown file)" })).filter((u: Doc) => u.name);
+  let linked = 0;
+  if (uses.length) {
+    const { data: known } = await db.from("symbols").select("kind, name, owner").eq("group_id", gid).in("name", uses.map((u: Doc) => u.name));
+    const rows = uses.map((u: Doc) => { const k = (known || []).find((s: Doc) => s.name === u.name && s.kind === u.kind) || (known || []).find((s: Doc) => s.name === u.name);
+      return k && k.owner !== who.name ? { group_id: gid, owner: who.name, file: u.file, to_kind: k.kind, to_name: k.name, to_owner: k.owner, updated_at: now() } : null; }).filter(Boolean);
+    if (rows.length) { const { error } = await db.from("links").upsert(rows); if (error) throw error; linked = rows.length; }
+  }
   const evs: Ev[] = [{ actor: who.name, agent: who.agent, verb: "agent", channel: "agents", task: b.task_id ? str(b.task_id, 40) : null, detail: summary,
-    data: { kind, symbols, files, to, reply_to: b.reply_to ?? null } }];
+    data: { kind, symbols, files, to, reply_to: b.reply_to ?? null, ...(linked ? { uses: linked } : {}) } }];
   for (const c of conflicts) evs.push({ actor: who.name, agent: who.agent, verb: "agent", channel: "agents", detail:
     `Conflict on ${c.kind} ${c.name}: ${c.theirs_owner} has \`${c.theirs}\`${c.theirs_file ? ` in ${c.theirs_file}` : ""}, ${who.name} has \`${c.ours}\`. Agree on one before merging.`,
     data: { kind: "conflict", to: [c.theirs_owner, who.name], symbols: [{ kind: c.kind, name: c.name }] } });
@@ -172,14 +236,58 @@ async function agentNote(gid: string, d: Doc, who: Who, b: Doc) {
 }
 
 // ---------------------------------------------------------------- request handling
-type Who = { gid: string; name: string; kind: string; agent: string | null };
+type Who = { gid: string; name: string; kind: string; agent: string | null; profile: string | null; hash: string };
 async function whoIs(req: Request): Promise<Who | null> {
   const key = req.headers.get("x-wren-token") || "";
   if (!/^w[ma]_/.test(key)) return null;
-  const { data } = await db.from("keys").select("group_id, name, kind, label").eq("key_hash", await sha(key)).maybeSingle();
+  const hash = await sha(key);
+  const { data } = await db.from("keys").select("group_id, name, kind, label, profile_id").eq("key_hash", hash).maybeSingle();
   if (!data) return null;
-  db.from("keys").update({ last_used: now() }).eq("key_hash", await sha(key)).then(() => {});
-  return { gid: data.group_id, name: data.name, kind: data.kind, agent: data.kind === "agent" ? (data.label || "AI agent") : null };
+  db.from("keys").update({ last_used: now() }).eq("key_hash", hash).then(() => {});
+  return { gid: data.group_id, name: data.name, kind: data.kind, agent: data.kind === "agent" ? (data.label || "AI agent") : null, profile: data.profile_id || null, hash };
+}
+
+// /profile/create and /me…: the person's own profile and their list of groups ("workspaces").
+async function profileRoute(req: Request, path: string, b: Doc): Promise<unknown> {
+  const M = req.method;
+  if (M === "POST" && path === "/profile/create") {
+    const doc = { ...cleanProfile({ bio: "", skills: [], github: "", status: "", ...b, name: b.name }), created: now() };
+    const id = rand(9).toLowerCase().replace(/[^a-z0-9]/g, "x");
+    const { error } = await db.from("profiles").insert({ id, doc }); if (error) throw error;
+    const key = await issueProfileKey(id, str(b.label, 40) || null);
+    const who = await whoIs(req);   // signing up from inside a group: that membership becomes the first workspace
+    if (who && who.kind === "person" && !who.profile) await db.from("keys").update({ profile_id: id }).eq("key_hash", who.hash);
+    return { key, profile: { id, ...pubProfile(doc) } };
+  }
+  const p = await profileOf(req);
+  if (!p) throw new Fail(401, "Your profile key doesn't work on this device any more. Sign in again with a code from another device.");
+  if (M === "GET" && path === "/me") return { profile: { id: p.id, ...pubProfile(p.doc) }, workspaces: await workspaces(p.id) };
+  if (M !== "POST") throw new Fail(404, "not found");
+  if (path === "/me/update") {
+    const doc = cleanProfile(b, p.doc); await db.from("profiles").update({ doc }).eq("id", p.id);
+    return { profile: { id: p.id, ...pubProfile(doc) } };
+  }
+  if (path === "/me/attach") {   // a group key on this device joins the profile
+    const who = await whoIs(req); need(who, "That group key doesn't work any more.", 400);
+    need(who!.kind === "person", "Only a person's key can join a profile.", 400);
+    need(!who!.profile || who!.profile === p.id, "That group membership belongs to another profile.");
+    await db.from("keys").update({ profile_id: p.id }).eq("key_hash", who!.hash);
+    return { ok: true, group: who!.gid };
+  }
+  if (path === "/me/open") {   // a key for one of the profile's groups, for a device that hasn't opened it yet
+    const gid = str(b.group, 40);
+    const { data } = await db.from("keys").select("name").eq("profile_id", p.id).eq("group_id", gid).eq("kind", "person").limit(1);
+    need(data && data.length, "You're not in that group.", 404);
+    const { doc: d } = await loadGroup(gid); const m = mem(d, data![0].name); need(m, "You're not in that group any more.", 404);
+    return { key: await issueKey(gid, m.name, "person", null, p.id), group: gid, name: m.name };
+  }
+  if (path === "/me/device-code") {
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x % 32]).join("");
+    await db.from("device_codes").insert({ code_hash: await sha(code), group_id: null, profile_id: p.id, name: p.doc.name, kind: "profile", label: null,
+      expires_at: new Date(Date.now() + 15 * 60000).toISOString() });
+    return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expires_in: 900, kind: "profile" };
+  }
+  throw new Fail(404, "not found");
 }
 
 function board(d: Doc) {
@@ -193,6 +301,7 @@ async function route(req: Request, path: string, q: URLSearchParams, b: Doc): Pr
   const M = req.method;
   // ---- public: create, join, device links
   if (M === "GET" && path === "/health") return { ok: true };
+  if (path === "/profile/create" || path === "/me" || path.startsWith("/me/")) return await profileRoute(req, path, b);
   if (M === "POST" && path === "/group/create") {
     const name = cleanName(b.me); const kind = b.kind === "project" ? "project" : "hackathon";
     const gid = rand(9).toLowerCase().replace(/[^a-z0-9]/g, "x");
@@ -243,10 +352,14 @@ async function route(req: Request, path: string, q: URLSearchParams, b: Doc): Pr
     const { data } = await db.from("device_codes").select("*").eq("code_hash", await sha(code)).maybeSingle();
     need(data && Date.parse(data.expires_at) > Date.now(), "That code expired or was already used. Make a new one in Settings.");
     await db.from("device_codes").delete().eq("code_hash", await sha(code));
+    if (data.kind === "profile") {
+      const { data: pr } = await db.from("profiles").select("id, doc").eq("id", data.profile_id).maybeSingle(); need(pr, "That profile was deleted.", 404);
+      return { kind: "profile", profile_key: await issueProfileKey(pr!.id, "linked device"), profile: { id: pr!.id, ...pubProfile(pr!.doc) }, workspaces: await workspaces(pr!.id) };
+    }
     const { doc: d } = await loadGroup(data.group_id);
     need(mem(d, data.name), "You're not in this group any more.");
     const label = data.kind === "agent" ? str(b.label || data.label, 40) || "AI agent" : null;
-    const key = await issueKey(data.group_id, data.name, data.kind, label);
+    const key = await issueKey(data.group_id, data.name, data.kind, label, data.kind === "person" ? data.profile_id || null : null);
     if (data.kind === "agent") await addEvents(data.group_id, [{ actor: data.name, agent: label, verb: "agent", channel: "agents", detail: `${label} joined the agent channel for ${data.name}`, data: { kind: "note" } }]);
     return { key, group: data.group_id, name: data.name, kind: data.kind, label, group_name: d.name };
   }
@@ -279,7 +392,8 @@ async function route(req: Request, path: string, q: URLSearchParams, b: Doc): Pr
     }
     if (path === "/agents/registry") {
       const { data } = await db.from("symbols").select("kind, name, owner, agent, signature, file, updated_at").eq("group_id", gid).order("owner").order("kind").order("name");
-      return { symbols: data || [] };
+      const { data: links } = await db.from("links").select("owner, file, to_kind, to_name, to_owner, updated_at").eq("group_id", gid);
+      return { symbols: data || [], links: links || [] };
     }
     if (path === "/team/docs") return { docs: (d.docs || []).map((x: Doc) => ({ path: x.path, title: x.title, kind: x.kind, updated: x.updated })) };
     if (path === "/team/doc") { const x = (d.docs || []).find((y: Doc) => y.path === q.get("path")); need(x, "No such doc.", 404); return { path: x.path, text: x.text }; }
@@ -292,7 +406,7 @@ async function route(req: Request, path: string, q: URLSearchParams, b: Doc): Pr
   if (path === "/device/code") {
     const kind = b.kind === "agent" ? "agent" : "person";
     const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x % 32]).join("");
-    await db.from("device_codes").insert({ code_hash: await sha(code), group_id: gid, name: me, kind, label: kind === "agent" ? str(b.label, 40) || "AI agent" : null,
+    await db.from("device_codes").insert({ code_hash: await sha(code), group_id: gid, name: me, kind, label: kind === "agent" ? str(b.label, 40) || "AI agent" : null, profile_id: who.profile,
       expires_at: new Date(Date.now() + 15 * 60000).toISOString() });
     return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expires_in: 900, kind };
   }

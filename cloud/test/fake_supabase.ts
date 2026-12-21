@@ -1,8 +1,8 @@
 // In-memory stand-in for the parts of supabase-js the wren function uses, so its logic can be tested offline.
 // deno-lint-ignore-file no-explicit-any
-const tables: Record<string, any[]> = { groups: [], keys: [], events: [], symbols: [], device_codes: [] };
+const tables: Record<string, any[]> = { groups: [], keys: [], events: [], symbols: [], device_codes: [], profiles: [], profile_keys: [], links: [] };
 let nextId = 1;
-const PK: Record<string, string[]> = { groups: ["id"], keys: ["key_hash"], symbols: ["group_id", "kind", "name"], device_codes: ["code_hash"] };
+const PK: Record<string, string[]> = { groups: ["id"], keys: ["key_hash"], symbols: ["group_id", "kind", "name"], device_codes: ["code_hash"], profiles: ["id"], profile_keys: ["key_hash"], links: ["group_id", "owner", "file", "to_kind", "to_name"] };
 class Q {
   filters: ((r: any) => boolean)[] = []; op = "select"; payload: any = null; ret = false; single = false; ord: [string, boolean][] = []; lim = 0;
   constructor(public t: string) {}

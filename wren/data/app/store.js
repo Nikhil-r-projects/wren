@@ -121,8 +121,63 @@
     const registry = [S1, S2, S3].map((x) => ({ ...x, owner: "Nikhil", agent: "Claude Code" })).concat([{ ...S4, owner: "Malay", agent: "Codex" }, { ...S5, owner: "Farhan", agent: null }, { ...S6, owner: "Nikhil", agent: "Claude Code" }]);
     activity.unshift(ev(560, "Nikhil", "group", null, "created the group \u201cJalSentinel\u201d", null, "general"),
       ev(555, "Nikhil", "group", null, "made Malay an admin", null, "general"));
-    return { plan, tasks, activity, hack, group, registry };
+    registry.push({ kind: "endpoint", name: "GET /api/reports", signature: "GET /api/reports", file: "backend/app/main.py", owner: "Nikhil", agent: "Claude Code" },
+      { kind: "function", name: "listReports", signature: "listReports(cursor?: string) -> Promise<Page<Report>>", file: "frontend/src/api/client.ts", owner: "Malay", agent: "Codex" },
+      { kind: "component", name: "ReportForm", signature: "ReportForm(props: Props)", file: "frontend/src/screens/ReportForm.tsx", owner: "Malay", agent: "Codex" },
+      { kind: "table", name: "reports", signature: "reports", file: "backend/db/001_init.sql", owner: "Nikhil", agent: "Claude Code" });
+    const L = (owner, file, kind, name, to) => ({ owner, file, to_kind: kind, to_name: name, to_owner: to });
+    const links = [L("Malay", "frontend/src/api/client.ts", "endpoint", "POST /api/reports", "Nikhil"), L("Malay", "frontend/src/api/client.ts", "endpoint", "GET /api/reports", "Nikhil"),
+      L("Malay", "frontend/src/api/client.ts", "type", "ReportCreate", "Nikhil"), L("Nikhil", "backend/app/main.py", "function", "predict", "Farhan"),
+      L("Farhan", "ml/train.py", "table", "reports", "Nikhil")];
+    return { plan, tasks, activity, hack, group, registry, links };
   }
+
+  // Smaller demo workspaces, so switching between projects can be tried. You are Nikhil in each.
+  function seedSmall(ws) {
+    const now = Date.now(), day = 24 * HOUR, j = (d) => new Date(now - d * day).toISOString().replace(/\.\d+Z$/, "Z");
+    const t = (id, text, status, by) => ({ id, due: "no date", do: text, status: status || "todo", done: status === "done", claimed_by: by || undefined });
+    const ev = (minsAgo, actor, verb, task, detail, channel) => { const e = { t: iso(now - minsAgo * 60000), actor, verb }; if (task) e.task = task; if (detail) e.detail = detail; if (channel) e.channel = channel; return e; };
+    const sym = (owner, kind, name, signature, file) => ({ owner, kind, name, signature, file, agent: owner === "Nikhil" ? "Claude Code" : null });
+    const L = (owner, file, kind, name, to) => ({ owner, file, to_kind: kind, to_name: name, to_owner: to });
+    if (ws === "ras") return {
+      plan: { idea: "RAS club app", members: [], modules: [], endpoints: [] }, hack: null,
+      group: { id: "demo-ras", name: "RAS club app", description: "Events, bookings and the lab inventory for the Robotics and Automation Society.", kind: "project",
+        deadline: new Date(now + 41 * day).toISOString().slice(0, 10), created: j(30), created_by: "Aditi",
+        members: [{ name: "Aditi", rank: "leader", area: "lead, backend", joined: j(30), linked: true }, { name: "Nikhil", rank: "admin", area: "frontend", joined: j(29), linked: true },
+          { name: "Rohan", rank: "member", area: "inventory", joined: j(20), linked: true }],
+        rules: { edit_info: "admins", add_members: "admins", send_general: "all", create_tasks: "all", approve_joins: "off", ask_wren: "all" }, invite: "demo-ras", requests: [] },
+      tasks: { Aditi: [t("t-1", "Events API with sign-ups and a waitlist", "done", "Aditi"), t("t-4", "Booking rules: one slot per member per day", "review", "Aditi")],
+        Nikhil: [t("t-2", "Event cards and the sign-up sheet on the home screen", "doing", "Nikhil"), t("t-5", "Dark mode for the lab screen")],
+        Rohan: [t("t-3", "Inventory table and the borrow form", "doing", "Rohan"), t("t-6", "Import the current spreadsheet of parts")] },
+      activity: [ev(4000, "Aditi", "group", null, "created the group \u201cRAS club app\u201d", "general"), ev(300, "Aditi", "done", "t-1"), ev(90, "Rohan", "post", null, "Borrow form posts to /api/loans now.", "general"),
+        ev(50, "Aditi", "review", "t-4", "Try booking twice on the same day")],
+      registry: [sym("Aditi", "endpoint", "GET /api/events", "GET /api/events", "server/routes/events.ts"), sym("Aditi", "endpoint", "POST /api/events/{id}/signup", "POST /api/events/{id}/signup", "server/routes/events.ts"),
+        sym("Nikhil", "component", "EventCard", "EventCard(props: { event: Event })", "app/src/EventCard.tsx"), sym("Rohan", "table", "parts", "parts", "server/db/parts.sql"),
+        sym("Rohan", "endpoint", "POST /api/loans", "POST /api/loans", "server/routes/loans.ts"), sym("Aditi", "type", "Event", "Event { id, title, starts, seats }", "server/types.ts")],
+      links: [L("Nikhil", "app/src/EventCard.tsx", "endpoint", "GET /api/events", "Aditi"), L("Nikhil", "app/src/EventCard.tsx", "type", "Event", "Aditi"),
+        L("Nikhil", "app/src/SignupSheet.tsx", "endpoint", "POST /api/events/{id}/signup", "Aditi"), L("Aditi", "server/routes/loans.ts", "table", "parts", "Rohan")],
+    };
+    return {
+      plan: { idea: "NTT accelerator paper", members: [], modules: [], endpoints: [] }, hack: null,
+      group: { id: "demo-ntt", name: "NTT accelerator paper", description: "Turning the Advanced Verilog NTT accelerator into a paper for the research approval.", kind: "project",
+        deadline: new Date(now + 26 * day).toISOString().slice(0, 10), created: j(12), created_by: "Nikhil",
+        members: [{ name: "Nikhil", rank: "leader", area: "architecture", joined: j(12), linked: true }, { name: "Malay", rank: "admin", area: "verification", joined: j(12), linked: true },
+          { name: "Meer", rank: "member", area: "synthesis", joined: j(11), linked: true }, { name: "Ifham", rank: "member", area: "writing", joined: j(11), linked: false }],
+        rules: { edit_info: "admins", add_members: "admins", send_general: "all", create_tasks: "admins", approve_joins: "off", ask_wren: "all" }, invite: "demo-ntt", requests: [] },
+      tasks: { Nikhil: [t("t-1", "Block diagram of the butterfly pipeline for Section 3", "done", "Nikhil"), t("t-5", "Compare against two published NTT cores", "doing", "Nikhil")],
+        Malay: [t("t-2", "Testbench against the Python reference for n = 256 and 1024", "review", "Malay")],
+        Meer: [t("t-3", "Synthesis report on the Artix-7: LUTs, DSPs, Fmax", "doing", "Meer")], Ifham: [t("t-4", "Related work and the abstract")] },
+      activity: [ev(17000, "Nikhil", "group", null, "created the group \u201cNTT accelerator paper\u201d", "general"), ev(800, "Nikhil", "done", "t-1"),
+        ev(130, "Malay", "review", "t-2", "All 2,000 random vectors match the reference"), ev(40, "Meer", "post", null, "Fmax is 187 MHz after retiming.", "general")],
+      registry: [sym("Malay", "function", "ntt_reference", "ntt_reference(a: list[int], q: int) -> list[int]", "model/ntt.py"), sym("Malay", "function", "random_vectors", "random_vectors(n: int, count: int)", "tb/vectors.py"),
+        sym("Meer", "function", "parse_utilization", "parse_utilization(report: str) -> dict", "synth/report.py")],
+      links: [L("Meer", "synth/compare.py", "function", "ntt_reference", "Malay"), L("Nikhil", "paper/figures.py", "function", "parse_utilization", "Meer")],
+    };
+  }
+  const DEMO_WS = [["jal", "JalSentinel"], ["ras", "RAS club app"], ["ntt", "NTT accelerator paper"]];
+  const demoKey = (ws) => (ws === "jal" ? "wren.demo" : `wren.demo.${ws}`);
+  function demoState(ws) { let st = LS.get(demoKey(ws), null);
+    if (!st || !st.plan || !st.group || !st.registry || !st.links) { st = ws === "jal" ? seed() : seedSmall(ws); LS.set(demoKey(ws), st); } return st; }
 
   function fmt(sec) { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
     return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`; }
@@ -139,15 +194,16 @@
   const STATUSES = ["todo", "doing", "review", "done"];
 
   function Demo() {
-    let st = LS.get("wren.demo", null);
-    if (!st || !st.plan) { st = seed(); LS.set("wren.demo", st); }
-    const save = () => LS.set("wren.demo", st);
+    const ws = DEMO_WS.some(([w]) => w === LS.get("wren.demo.ws", "jal")) ? LS.get("wren.demo.ws", "jal") : "jal";
+    let st = demoState(ws);
+    const save = () => LS.set(demoKey(ws), st);
     const all = () => Object.entries(st.tasks).flatMap(([o, ts]) => ts.map((t) => [o, t]));
     const find = (id) => { const f = all().find(([, t]) => t.id === id); if (!f) throw new Error(`No task ${id}`); return f; };
     const log = (actor, verb, task, detail, channel) => { const e = { t: iso(Date.now()), actor: actor || "someone", verb };
       if (task) e.task = task; if (channel) e.channel = channel.replace(/^#/, ""); if (detail) e.detail = String(detail).slice(0, 500);
       st.activity.push(e); save(); return e; };
-    if (!st.group || !st.registry) { st = seed(); save(); }
+    const profile = () => LS.get("wren.demo.profile", null) || { name: "Nikhil", bio: "ECE at Ramaiah Institute of Technology. Verilog, Python, hackathons.", skills: ["verilog", "python", "react"],
+      github: "Nikhil-r-projects", status: "Finishing the NTT paper", color: 2 };
     const need = (ok, msg) => { if (!ok) { const e = new Error(msg); e.status = 403; throw e; } };
     const mem = (n) => st.group.members.find((m) => m.name.toLowerCase() === String(n || "").toLowerCase());
     const rank = (n) => (mem(n) || {}).rank;
@@ -166,7 +222,13 @@
       ask_wren: { all: "let everyone use Ask Wren", admins: "allowed only admins to use Ask Wren", off: "turned off Ask Wren for the group" } };
     const groupView = (me) => { const g = st.group; const out = { ...g, leader: (g.members.find((m) => m.rank === "leader") || {}).name, me, my_rank: rank(me),
         can: Object.fromEntries(["edit_info", "add_members", "send_general", "create_tasks", "approve_joins", "ask_wren"].map((a) => [a, can(me, a)])) };
-      out.requests = isAdmin(me) ? g.requests : []; if (!out.can.add_members) delete out.invite; return JSON.parse(JSON.stringify(out)); };
+      out.requests = isAdmin(me) ? g.requests : []; if (!out.can.add_members) delete out.invite;
+      const DEMO_PROFILES = { Malay: { bio: "Frontend and verification. Codex for the boring parts.", skills: ["react", "typescript", "systemverilog"], github: "", status: "", color: 1 },
+        Farhan: { bio: "ML and data. Likes messy real-world samples.", skills: ["python", "pytorch"], github: "", status: "Training on the SIH dataset", color: 3 },
+        Aditi: { bio: "RAS lead. Backend and events.", skills: ["node", "postgres"], github: "", status: "", color: 4 } };
+      const prof = profile();
+      out.members = out.members.map((m) => ({ ...m, profile: m.name === prof.name ? { name: prof.name, bio: prof.bio, skills: prof.skills, github: prof.github, status: prof.status, color: prof.color } : DEMO_PROFILES[m.name] ? { name: m.name, ...DEMO_PROFILES[m.name] } : null }));
+      return JSON.parse(JSON.stringify(out)); };
     const docs = () => {
       const p = st.plan;
       const team = `# Team plan — ${p.idea}\n\n## Who owns what\n| Module | Owner | Paths | Does |\n|---|---|---|---|\n` +
@@ -196,7 +258,19 @@
       "GET /connect": () => ({ urls: {} }),
       "GET /group": (q) => ({ group: groupView(q.me) }),
       "GET /agents/feed": () => ({ events: st.activity.filter((e) => e.channel === "agents").slice(-100) }),
-      "GET /agents/registry": () => ({ symbols: st.registry || [] }),
+      "GET /agents/registry": () => ({ symbols: st.registry || [], links: st.links || [] }),
+      "GET /me": () => { const p = profile();
+        return { profile: { id: "demo", ...p }, workspaces: DEMO_WS.map(([w]) => { const x = w === ws ? st : demoState(w), g = x.group, m = g.members.find((y) => y.name === p.name) || g.members[0];
+          const ts = Object.entries(x.tasks).flatMap(([o, l]) => l.map((tk) => [o, tk]));
+          const evs = (x.activity || []).map((e) => e.t).sort();
+          return { group: w, name: g.name, kind: g.kind, description: g.description, me: m.name, rank: m.rank, area: m.area, members: g.members.length,
+            open: ts.filter(([o, tk]) => tk.status !== "done" && (tk.claimed_by === m.name || (o === m.name && tk.status === "todo"))).length,
+            review: ts.filter(([o, tk]) => tk.status === "review" && o === m.name && (tk.claimed_by || o) !== o).length,
+            requests: ["leader", "admin"].includes(m.rank) ? (g.requests || []).length : 0, deadline: g.deadline, left: x.hack ? hackStatus(x.hack).left : null, last: evs[evs.length - 1] || null, current: w === ws }; }) }; },
+      "POST /me/update": (b) => { const p = { ...profile() };
+        for (const k of ["name", "bio", "status", "github"]) if (b[k] !== undefined) p[k] = String(b[k]).trim().slice(0, k === "bio" ? 280 : 80);
+        if (b.skills !== undefined) p.skills = (Array.isArray(b.skills) ? b.skills : String(b.skills).split(",")).map((x) => String(x).trim()).filter(Boolean).slice(0, 12);
+        if (b.color !== undefined) p.color = b.color; need(p.name, "Names are 1 to 40 characters."); LS.set("wren.demo.profile", p); return { profile: { id: "demo", ...p } }; },
       "POST /agents/note": (b) => { need(String(b.summary || "").trim(), "Say what the note is about."); const e = log(b.me, "agent", null, b.summary, "agents");
         e.data = { kind: b.kind || "note", symbols: [], files: [], to: b.to || [], reply_to: b.reply_to || null }; return { id: st.activity.length, conflicts: [] }; },
       "POST /device/code": (b) => ({ code: "DEMO-" + Math.random().toString(36).slice(2, 6).toUpperCase(), kind: b.kind || "person", expires_in: 900 }),
@@ -272,8 +346,10 @@
       },
     };
     return {
-      mode: "demo",
-      reset() { st = seed(); save(); },
+      mode: "demo", workspace: ws, hasProfile: true,
+      reset() { DEMO_WS.forEach(([w]) => LS.del(demoKey(w))); LS.del("wren.demo.profile"); },
+      me(method, path, body) { return this.call(method, path, body); },
+      async switchTo(w) { LS.set("wren.demo.ws", w); LS.set("wren.me", profile().name); location.hash = ""; location.reload(); },
       async call(method, path, body) {
         const [p, qs] = path.split("?"); const q = Object.fromEntries(new URLSearchParams(qs || ""));
         if (!q.me) q.me = LS.get("wren.me", "");
@@ -287,23 +363,41 @@
   // ------------------------------------------------------------------ live backend
   function Live(token, base) {
     base = base || "";
-    const req = async (method, path, body, key) => {
-      const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...(key ? { "X-Wren-Token": key } : {}) },
+    const req = async (method, path, body, key, profile) => {
+      const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...(key ? { "X-Wren-Token": key } : {}), ...(profile ? { "X-Wren-Profile": profile } : {}) },
         body: method === "GET" ? undefined : JSON.stringify(body || {}) });
       const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
       if (!r.ok) { const e = new Error(j.error || `Wren answered ${r.status}`); e.status = r.status; throw e; }
       return j;
     };
-    return {
+    const live = {
       mode: "live", member: /^w[ma]_/.test(token), hasKey: !!token, cloud: !!base,
       call: (method, path, body) => req(method, path, body, token),
       pub: (method, path, body) => req(method, path, body, null),
+      // Profiles (online only): one person, many groups. The profile key lives on each device; so does one key per group.
+      get hasProfile() { return !!LS.get(PKEY, ""); },
+      me: (method, path, body) => req(method, path, body, token || null, LS.get(PKEY, "")),
+      async ensureProfile(name) {
+        if (!base || LS.get(PKEY, "") || !token) return;
+        try { const r = await req("POST", "/profile/create", { name, label: deviceLabel() }, token); LS.set(PKEY, r.key); } catch (e) { /* try again next time */ }
+      },
+      async switchTo(gid) {
+        let k = (LS.get("wren.keys", {}) || {})[gid];
+        if (!k) k = (await req("POST", "/me/open", { group: gid }, null, LS.get(PKEY, ""))).key;
+        saveKey(k, gid); location.hash = ""; location.reload();
+      },
     };
+    return live;
   }
+  function deviceLabel() { const u = navigator.userAgent; return /iphone|android|mobile/i.test(u) ? "phone" : /ipad|tablet/i.test(u) ? "tablet" : "laptop"; }
 
   const CLOUD = window.WREN_CONFIG && window.WREN_CONFIG.api;
-  const KEY = CLOUD ? "wren.cloud.key" : "wren.token";
-  function saveKey(k) { if (k) LS.set(KEY, k); else LS.del(KEY); }
+  const KEY = CLOUD ? "wren.cloud.key" : "wren.token", PKEY = "wren.profile.key";
+  // The active group's key, plus a key per group this device has opened, so switching back needs no network call.
+  function saveKey(k, gid) {
+    if (k) { LS.set(KEY, k); if (gid) LS.set("wren.keys", { ...(LS.get("wren.keys", {}) || {}), [gid]: k }); }
+    else { const cur = LS.get(KEY, ""); LS.del(KEY); const ks = LS.get("wren.keys", {}) || {}; for (const g of Object.keys(ks)) if (ks[g] === cur) delete ks[g]; LS.set("wren.keys", ks); }
+  }
 
   async function connect() {
     const h = new URLSearchParams(location.hash.slice(1));
@@ -316,7 +410,7 @@
       const live = Live(join ? "" : token, CLOUD);
       live.saveKey = saveKey;
       if (device) {
-        try { const r = await live.pub("POST", "/device/redeem", { code: device }); saveKey(r.key); return connect(); }
+        try { await redeem(live, device); return connect(); }
         catch (e) { live.deviceError = e.message; }
       }
       if (join) { live.join = join; return live; }
@@ -339,5 +433,20 @@
     return live;
   }
 
-  window.WrenStore = { connect, LS, STATUSES, Live, saveKey, CLOUD };
+  // A device code is either one group's (a person or an agent) or a whole profile's (all their groups).
+  async function redeem(live, code) {
+    const r = await live.pub("POST", "/device/redeem", { code });
+    if (r.kind === "profile") {
+      LS.set(PKEY, r.profile_key);
+      const first = (r.workspaces || [])[0];
+      if (first) { const o = await fetch(CLOUD + "/me/open", { method: "POST", headers: { "Content-Type": "application/json", "X-Wren-Profile": r.profile_key }, body: JSON.stringify({ group: first.group }) }).then((x) => x.json());
+        if (o.key) saveKey(o.key, first.group); }
+      return r;
+    }
+    saveKey(r.key, r.group);
+    if (LS.get(PKEY, "")) await fetch(CLOUD + "/me/attach", { method: "POST", headers: { "Content-Type": "application/json", "X-Wren-Profile": LS.get(PKEY, ""), "X-Wren-Token": r.key }, body: "{}" }).catch(() => {});
+    return r;
+  }
+
+  window.WrenStore = { connect, LS, STATUSES, Live, saveKey, CLOUD, redeem };
 })();
