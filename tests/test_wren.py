@@ -889,6 +889,44 @@ class TeamMode(unittest.TestCase):
         self.assertTrue(team.done("Asha", "fe-1", self.d))
         self.assertTrue(next(t for t in team.load(self.d)["tasks"]["Asha"] if t["id"] == "fe-1")["done"])
 
+    def test_shared_board_people_and_agents(self):
+        # a teammate's agent claims Ravi's task, posts, asks for review; only a person can finish it
+        r = team.claim("Asha", "be-2", agent="Claude Code", path=self.d)
+        self.assertEqual(r["owner"], "Ravi")
+        self.assertEqual(team.status_of(r["task"]), "doing")
+        self.assertIn("Claimed your task **be-2**", (self.d / ".wren-team/inbox/ravi.md").read_text(encoding="utf-8"))
+        with self.assertRaises(ValueError):  # no double claims
+            team.claim("Meera", "be-2", path=self.d)
+        team.post("Asha", "stubs return the mock JSON", channel="#backend", agent="Claude Code", path=self.d)
+        team.comment("Ravi", "be-2", "check the 404 shape too", path=self.d)
+        with self.assertRaises(ValueError):  # agents hand over to review, never straight to done
+            team.move("Asha", "be-2", "done", agent="Claude Code", path=self.d)
+        team.move("Asha", "be-2", "review", "all routes stubbed", agent="Claude Code", path=self.d)
+        cols = team.board(self.d)
+        self.assertEqual([t["id"] for t in cols["review"]], ["be-2"])
+        self.assertIn("be-2 (Claude Code for Asha)", team.context("Ravi", self.d))  # the owner sees it waiting
+        self.assertTrue(team.done("Ravi", "be-2", self.d))
+        t = next(t for t in team.load(self.d)["tasks"]["Ravi"] if t["id"] == "be-2")
+        self.assertTrue(t["done"] and t["done_by"] == "Ravi")
+        ev = team.activity(self.d)
+        self.assertEqual([e["verb"] for e in ev], ["claimed", "post", "comment", "review", "done"])
+        self.assertEqual(team.activity(self.d, channel="backend")[0]["agent"], "Claude Code")
+        text = team.render_activity(ev)
+        self.assertIn("Claude Code (agent for Asha) claimed be-2", text)
+        self.assertIn("[x] **be-2**", (self.d / ".wren-team/tasks/ravi.md").read_text(encoding="utf-8"))
+        self.assertIn("Task board (Wren)", (self.d / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_feature_keeps_board_state(self):
+        team.claim("Asha", "fe-2", path=self.d)
+        team.feature("add comments on reports", sender="Asha", path=self.d)
+        team.feature("add a photo field", sender="Asha", path=self.d)
+        plan = team.load(self.d)
+        fe2 = next(t for t in plan["tasks"]["Asha"] if t["id"] == "fe-2")
+        self.assertEqual((team.status_of(fe2), fe2["claimed_by"]), ("doing", "Asha"))
+        self.assertGreaterEqual(sum(t["id"].startswith("feat-") for t in plan["tasks"]["Ravi"]), 2)  # earlier feature tasks kept
+        with self.assertRaises(KeyError):
+            team.claim("Asha", "nope-9", path=self.d)
+
     def test_announce_by_role(self):
         e = team.announce("changed the error shape", ["backend"], "Asha", self.d)
         self.assertEqual(e["to"], ["Ravi"])
@@ -928,7 +966,8 @@ class MCPv4(unittest.TestCase):
     def test_new_tools_listed(self):
         from wren import mcp
         names = {t["name"] for t in mcp.TOOLS}
-        self.assertTrue({"wren_deep_research", "wren_decide", "team_context", "team_check", "team_feature", "team_announce"} <= names)
+        self.assertTrue({"wren_deep_research", "wren_decide", "team_context", "team_check", "team_feature", "team_announce",
+                         "team_board", "team_claim", "team_review", "team_comment", "team_post", "team_activity"} <= names)
         for t in mcp.TOOLS:
             self.assertTrue(hasattr(mcp.Server, t["name"]), t["name"])
 

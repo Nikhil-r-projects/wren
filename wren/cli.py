@@ -398,8 +398,33 @@ def cmd_team(a):
             print(ACC("\n Your next tasks"))
             for t in r["open_tasks"][:4]:
                 print(f"   {t['id']} {DIM(t['due'])}  {t['do']}")
-    elif a.action == "done":
-        print(OK if team.done(me, a.text[0], a.project) else "no such task")
+    elif a.action in ("done", "claim", "review", "start", "reopen", "comment"):
+        if not a.text:
+            raise SystemExit(f"usage: wren team {a.action} <task-id>" + (' "text"' if a.action == "comment" else ""))
+        tid, rest = a.text[0], " ".join(a.text[1:])
+        try:
+            if a.action == "claim":
+                r = team.claim(me or None, tid, a.agent, a.project)
+                print(f"{OK} {r['event'].get('agent') or me or 'you'} claimed {tid}: {r['task']['do'][:90]}")
+            elif a.action == "comment":
+                team.comment(me or None, tid, rest, a.agent, a.project)
+                print(f"{OK} Commented on {tid}.")
+            else:
+                st = {"done": "done", "review": "review", "start": "doing", "reopen": "todo"}[a.action]
+                team.move(me or None, tid, st, rest, a.agent, a.project)
+                print(f"{OK} {tid} → {team.STATUS_LABEL[st]}")
+        except (KeyError, ValueError) as e:
+            raise SystemExit(f"wren: {e.args[0] if e.args else e}")
+        print(DIM("   Commit + push .wren-team/ so the team sees it."))
+    elif a.action == "post":
+        team.post(me or None, " ".join(a.text), a.channel, a.agent, None, a.project)
+        print(f"{OK} Posted in #{a.channel.lstrip('#')}.")
+    elif a.action == "board":
+        print(team.render_board(team.board(a.project)))
+    elif a.action == "activity":
+        ev = team.activity(a.project, a.limit, a.channel if a.channel != "general" or a.only_channel else None,
+                           a.text[0] if a.text else None)
+        print(team.render_activity(ev) or "No activity yet — try `wren team claim <task-id>`.")
     elif a.action == "context":
         print(team.context(me, a.project))
     elif a.action == "hook":
@@ -611,7 +636,8 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_debt)
     s = sub.add_parser("team", help="team mode: contract, owners, drift check, change propagation (4–5 people)")
     s.add_argument("action", choices=["init", "check", "feature", "announce", "sync", "done", "context", "hook", "scenarios",
-                                      "connect", "push", "pull"])
+                                      "connect", "push", "pull",
+                                      "claim", "start", "review", "reopen", "comment", "post", "board", "activity"])
     s.add_argument("--engine", help="Scaffold engine URL (team connect)")
     s.add_argument("--project", dest="scaffold_project", help="Scaffold project id (team connect)")
     s.add_argument("text", nargs="*")
@@ -622,6 +648,10 @@ def main(argv=None) -> int:
     s.add_argument("--to", help="comma list of names or roles (frontend,backend,ml,…)")
     s.add_argument("--strict", action="store_true", help="exit 1 on high/critical (pre-push, CI)")
     s.add_argument("--no-pull", action="store_true")
+    s.add_argument("--agent", help='the AI agent acting for you, e.g. "Claude Code" (claim/review/comment/post)')
+    s.add_argument("--channel", default="general", help="channel for `post` / filter for `activity` (e.g. fieldwork)")
+    s.add_argument("--only-channel", action="store_true", help="activity: only #general (the default shows every channel)")
+    s.add_argument("--limit", type=int, default=30, help="activity: how many events")
     s.set_defaults(fn=cmd_team)
     s = sub.add_parser("scout", help="find open hackathons that fit your skills (Devpost)")
     s.add_argument("query", nargs="?", default="")

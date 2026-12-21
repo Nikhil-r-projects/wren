@@ -200,6 +200,13 @@ def make_handler(engine: Engine, token: str):
                         return self._send(200, item)
                     except queue.Empty:
                         return self._send(204, b"")
+                if u.path in ("/team/activity", "/team/board"):
+                    from wren import team
+                    proj = (qs.get("project") or [None])[0] or engine.default_project
+                    if u.path == "/team/board":
+                        return self._send(200, team.board(proj))
+                    return self._send(200, {"events": team.activity(proj, int((qs.get("limit") or ["40"])[0]),
+                                                                    (qs.get("channel") or [None])[0])})
                 if u.path == "/status":
                     b = engine.brain()
                     return self._send(200, {"project": b.summary(), "hack": hack.status(b.root),
@@ -250,6 +257,17 @@ def make_handler(engine: Engine, token: str):
                         except sl.ScaffoldError as e:
                             res["markdown"] += f"\n\n_Scaffold engine not reachable: {e}_"
                     return self._send(200, res)
+                if u.path == "/team/move":
+                    from wren import team
+                    proj = p or engine.default_project
+                    me = b.get("me") or engine.cfg.get("team", {}).get("me")
+                    if b.get("status") == "claim":
+                        return self._send(200, team.claim(me, b["task_id"], None, proj))
+                    return self._send(200, team.move(me, b["task_id"], b["status"], b.get("note", ""), None, proj))
+                if u.path == "/team/comment":
+                    from wren import team
+                    me = b.get("me") or engine.cfg.get("team", {}).get("me")
+                    return self._send(200, team.comment(me, b["task_id"], b["text"], None, p or engine.default_project))
                 if u.path == "/prompt":
                     return self._send(200, engine.prompt(b["description"], p))
                 if u.path == "/review":

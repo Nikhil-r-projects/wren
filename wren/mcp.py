@@ -69,6 +69,24 @@ TOOLS = [
     {"name": "team_announce",
      "description": "TEAM MODE. Tell teammates about a change you made (to a name, a role like backend, or 'team').",
      "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}, "to": {"type": "string"}, "me": {"type": "string"}}, "required": ["message"]}},
+    {"name": "team_board",
+     "description": "TEAM MODE. The shared task board (To do / In progress / In review / Done) with who — person or AI agent — holds each task. Read it to pick your next task.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "team_claim",
+     "description": "TEAM MODE. Claim a task before you start it so teammates and their agents don't do the same work. Fails if someone else already holds it.",
+     "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}, "agent": {"type": "string", "description": "your agent name, e.g. Claude Code"}, "me": {"type": "string", "description": "the teammate you work for"}}, "required": ["task_id"]}},
+    {"name": "team_review",
+     "description": "TEAM MODE. You finished a task: move it to In review with a one-line note of what changed and how to check it. Agents can't mark tasks done; a teammate does after reviewing.",
+     "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}, "note": {"type": "string"}, "agent": {"type": "string", "description": "your agent name, e.g. Claude Code"}, "me": {"type": "string", "description": "the teammate you work for"}}, "required": ["task_id"]}},
+    {"name": "team_comment",
+     "description": "TEAM MODE. Comment on a task (a question, a blocker, a test idea). The owner and whoever holds it are told.",
+     "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}, "text": {"type": "string"}, "agent": {"type": "string", "description": "your agent name, e.g. Claude Code"}, "me": {"type": "string", "description": "the teammate you work for"}}, "required": ["task_id", "text"]}},
+    {"name": "team_post",
+     "description": "TEAM MODE. Post a short progress update to a team channel (default #general), optionally tied to a task.",
+     "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}, "channel": {"type": "string"}, "task_id": {"type": "string"}, "agent": {"type": "string", "description": "your agent name, e.g. Claude Code"}, "me": {"type": "string", "description": "the teammate you work for"}}, "required": ["text"]}},
+    {"name": "team_activity",
+     "description": "TEAM MODE. The recent team timeline: who (person or agent) claimed, reviewed, commented on or finished what.",
+     "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer"}, "channel": {"type": "string"}}}},
 ]
 
 
@@ -170,6 +188,37 @@ class Server:
         from wren import team
         e = team.announce(message, [x.strip() for x in (to or "team").split(",")], me or self.cfg.get("team", {}).get("me"), self._root())
         return f"Told {', '.join(e['to'])}. Commit and push .wren-team/feed.md."
+
+    def _me(self, me=""):
+        return me or self.cfg.get("team", {}).get("me")
+
+    def team_board(self):
+        from wren import team
+        return team.render_board(team.board(self._root()))
+
+    def team_claim(self, task_id, agent="", me=""):
+        from wren import team
+        r = team.claim(self._me(me), task_id, agent or "AI agent", self._root())
+        return f"Claimed {task_id} (owner {r['owner']}): {r['task']['do']}"
+
+    def team_review(self, task_id, note="", agent="", me=""):
+        from wren import team
+        team.move(self._me(me), task_id, "review", note, agent or "AI agent", self._root())
+        return f"{task_id} is In review. A teammate will check it and mark it done."
+
+    def team_comment(self, task_id, text, agent="", me=""):
+        from wren import team
+        team.comment(self._me(me), task_id, text, agent or "AI agent", self._root())
+        return f"Commented on {task_id}."
+
+    def team_post(self, text, channel="general", task_id="", agent="", me=""):
+        from wren import team
+        team.post(self._me(me), text, channel or "general", agent or "AI agent", task_id or None, self._root())
+        return f"Posted in #{(channel or 'general').lstrip('#')}."
+
+    def team_activity(self, limit=20, channel=""):
+        from wren import team
+        return team.render_activity(team.activity(self._root(), int(limit or 20), channel or None)) or "No activity yet."
 
     # ---- JSON-RPC ----
     def handle(self, msg: dict) -> dict | None:

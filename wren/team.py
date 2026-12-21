@@ -14,6 +14,10 @@ them. So Wren:
   3. `wren team feature` / `announce` / `sync`  — when one person adds a feature, Wren works out the contract
                          change, tells the owners who must act, and every teammate (and their AI agent, via MCP and
                          AGENTS.md) sees it on their next sync. The feed lives in git, so no server is needed.
+  4. `wren team claim` / `review` / `comment` / `post` / `board` / `activity`  — one task board shared by people AND
+                         their AI coding agents (idea from ProBu, "your team and AI on the same page"). Tasks move
+                         todo → doing → review → done; an agent can claim a task and post updates, but only a person
+                         marks it done. Every step lands in `.wren-team/activity.jsonl`, a timeline everyone reads.
 
 Everything is plain files in `.wren-team/` committed to the repo.
 """
@@ -335,7 +339,13 @@ def render_tasks(plan: dict, name: str) -> str:
         lines += [f"**Run:** `{st['run']}`", ""]
     lines += ["## Procedure", ""]
     for t in plan["tasks"].get(name, []):
-        lines.append(f"- [{'x' if t['done'] else ' '}] **{t['id']}** ({t['due']}) — {t['do']}")
+        st_ = status_of(t)
+        who = ""
+        if st_ in ("doing", "review"):
+            who = f" · {STATUS_LABEL[st_]}"
+            if t.get("claimed_by"):
+                who += f" by {t['agent'] + ' for ' if t.get('agent') else ''}{t['claimed_by']}"
+        lines.append(f"- [{STATUS_MARK[st_]}] **{t['id']}** ({t['due']}) — {t['do']}{who}")
     lines += ["", "## Rules that keep the merge green",
               f"- Branch `{m['handle']}/<task-id>`, merge to main at least every {plan['git']['merge_every_hours']}h; never older than {plan['git']['max_branch_age_hours']}h.",
               "- Before every push: `wren team sync` then `wren team check` (the git hook does this for you).",
@@ -390,6 +400,15 @@ def write_files(plan: dict, path=None) -> list[Path]:
         old = p.read_text(encoding="utf-8") if p.exists() else ""
         if "Team contract (Wren)" not in old:
             w(p, old + agents_note)
+    board_note = ("\n## Task board (Wren)\nYou share the task board with the humans. Before starting a task run "
+                  "`wren team claim <task-id> --agent \"<your name>\"` (or the `team_claim` MCP tool), post short progress "
+                  "notes with `team_post`, and when you finish move it to review with `team_review` — never to done. "
+                  "A teammate reviews and marks it done.\n")
+    for fname in ("AGENTS.md", "CLAUDE.md"):
+        p = r / fname
+        old = p.read_text(encoding="utf-8") if p.exists() else ""
+        if "Task board (Wren)" not in old:
+            w(p, old + board_note)
     w(d / "feed.md", "# Team feed\n_Append-only. `wren team announce` / `feature` write here; `wren team sync` reads it._\n", overwrite=False)
     return written
 
@@ -731,11 +750,14 @@ def feature(desc: str, sender: str | None = None, path=None) -> dict:
     if pitch:
         actions.append((pitch, f"decide if this belongs in the demo script: {desc[:80]}"))
     plan["version"] = plan.get("version", 1) + 1
-    done_ids = {t["id"] for ts in plan.get("tasks", {}).values() for t in ts if t["done"]}
+    keep = ("done", "status", "claimed_by", "agent", "done_by")  # board state survives the contract bump
+    prev = {t["id"]: {k: t[k] for k in keep if k in t} for ts in plan.get("tasks", {}).values() for t in ts}
+    old_feat = {o: [t for t in ts if t["id"].startswith("feat-")] for o, ts in plan.get("tasks", {}).items()}
     plan["tasks"] = make_tasks(plan, STACKS.get(plan["stack"], STACKS["react-fastapi"]))
-    for ts in plan["tasks"].values():
+    for o, ts in plan["tasks"].items():
+        ts.extend(old_feat.get(o, []))
         for t in ts:
-            t["done"] = t["id"] in done_ids
+            t.update(prev.get(t["id"], {}))
     for who, what in actions:  # the feature becomes a concrete task for each person who must act
         if who in plan["tasks"]:
             n = sum(1 for t in plan["tasks"][who] if t["id"].startswith("feat-")) + 1
@@ -781,7 +803,14 @@ def context(me: str | None = None, path=None) -> str:
                      "For anything else call team_feature / `wren team feature`.")
         tasks = [t for t in plan["tasks"].get(me, []) if not t["done"]]
         if tasks:
-            parts.append("Your next tasks: " + " | ".join(f"{t['id']} {t['due']}: {t['do']}" for t in tasks[:3]))
+            parts.append("Your next tasks: " + " | ".join(f"{t['id']} [{status_of(t)}] {t['due']}: {t['do']}" for t in tasks[:3]))
+    waiting = [f"{t['id']} ({t.get('agent') + ' for ' if t.get('agent') else ''}{t.get('claimed_by') or o})"
+               for o, t in _all_tasks(plan) if status_of(t) == "review"]
+    if waiting:
+        parts.append("Waiting for review: " + ", ".join(waiting))
+    ev = activity(r, limit=8)
+    if ev:
+        parts.append("Recent activity:\n" + render_activity(ev))
     feed = r / TEAM_DIR / "feed.md"
     if feed.exists():
         parts.append("Recent team feed:\n" + feed.read_text(encoding="utf-8")[-1500:])
@@ -789,14 +818,191 @@ def context(me: str | None = None, path=None) -> str:
 
 
 def done(me: str, task_id: str, path=None) -> bool:
+    try:
+        move(me, task_id, "done", path=path)
+        return True
+    except KeyError:
+        return False
+
+
+# ---------------------------------------------------------------- 4. shared board: people + AI agents on one page
+STATUSES = ("todo", "doing", "review", "done")
+STATUS_LABEL = {"todo": "To do", "doing": "In progress", "review": "In review", "done": "Done"}
+STATUS_MARK = {"todo": " ", "doing": "~", "review": "?", "done": "x"}
+ACTIVITY = "activity.jsonl"
+
+
+def status_of(t: dict) -> str:
+    s = t.get("status")
+    if s in STATUSES:
+        return s
+    return "done" if t.get("done") else "todo"
+
+
+def _all_tasks(plan: dict):
+    for owner, ts in (plan or {}).get("tasks", {}).items():
+        for t in ts:
+            yield owner, t
+
+
+def _find(plan: dict, task_id: str) -> tuple[str, dict]:
+    for owner, t in _all_tasks(plan):
+        if t["id"] == task_id:
+            return owner, t
+    raise KeyError(f"no task {task_id!r} — see `wren team board`")
+
+
+def log_activity(r: Path, actor: str, verb: str, detail: str = "", task: str | None = None,
+                 agent: str | None = None, channel: str | None = None) -> dict:
+    """One line per event in .wren-team/activity.jsonl. Append-only, so git merges two people's lines cleanly."""
+    ev = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "actor": actor or "someone", "verb": verb}
+    if agent:
+        ev["agent"] = agent
+    if task:
+        ev["task"] = task
+    if channel:
+        ev["channel"] = channel.lstrip("#")
+    if detail:
+        ev["detail"] = detail[:500]
+    d = r / TEAM_DIR
+    d.mkdir(exist_ok=True)
+    with (d / ACTIVITY).open("a", encoding="utf-8") as f:
+        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    return ev
+
+
+def activity(path=None, limit: int = 30, channel: str | None = None, task: str | None = None) -> list[dict]:
+    f = root(path) / TEAM_DIR / ACTIVITY
+    if not f.exists():
+        return []
+    out = []
+    for line in f.read_text(encoding="utf-8").splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:  # a half-merged line should never break the timeline
+            continue
+        if channel and ev.get("channel") != channel.lstrip("#"):
+            continue
+        if task and ev.get("task") != task:
+            continue
+        out.append(ev)
+    out.sort(key=lambda e: e.get("t", ""))  # after a merge, lines from two people interleave by time
+    return out[-limit:] if limit else out
+
+
+def _who(ev: dict) -> str:
+    return f"{ev['agent']} (agent for {ev['actor']})" if ev.get("agent") else ev["actor"]
+
+
+VERB_TEXT = {"claimed": "claimed {t}", "doing": "started {t}", "review": "moved {t} to In review", "done": "marked {t} done",
+             "todo": "moved {t} back to To do", "comment": "commented on {t}", "post": "posted"}
+
+
+def render_activity(events: list[dict]) -> str:
+    rows = []
+    for ev in events:
+        hhmm = ev.get("t", "")[11:16]
+        what = VERB_TEXT.get(ev["verb"], ev["verb"] + " {t}").format(t=ev.get("task") or "").replace("  ", " ").strip()
+        if ev["verb"] == "post" and ev.get("task"):
+            what += f" on {ev['task']}"
+        where = f" in #{ev['channel']}" if ev.get("channel") else ""
+        rows.append(f"{hhmm}  {_who(ev)} {what}{where}" + (f" — {ev['detail']}" if ev.get("detail") else ""))
+    return "\n".join(rows)
+
+
+def _actor(me: str | None) -> str:
+    return me or os.environ.get("WREN_ME") or "someone"
+
+
+def claim(me: str | None, task_id: str, agent: str | None = None, path=None) -> dict:
     r = root(path)
     plan = load(r)
-    for t in (plan or {}).get("tasks", {}).get(me, []):
-        if t["id"] == task_id:
-            t["done"] = True
-            write_files(plan, r)
-            return True
-    return False
+    owner, t = _find(plan, task_id)
+    holder = t.get("claimed_by")
+    who = _actor(me)
+    if status_of(t) in ("doing", "review") and holder and holder != who:
+        raise ValueError(f"{task_id} is already claimed by {holder}" + (f" ({t['agent']})" if t.get("agent") else "")
+                         + " — comment on it or ask them first")
+    t.update(status="doing", done=False, claimed_by=who)
+    if agent:
+        t["agent"] = agent
+    else:
+        t.pop("agent", None)
+    write_files(plan, r)
+    ev = log_activity(r, who, "claimed", t["do"][:120], task_id, agent)
+    if owner != who:  # someone (or their agent) picked up another person's task: tell the owner
+        _feed_append(r, {"t": time.strftime("%Y-%m-%d %H:%M"), "from": _who(ev), "to": [owner], "kind": "claim",
+                         "msg": f"Claimed your task **{task_id}**: {t['do'][:120]}"})
+    return {"task": t, "owner": owner, "event": ev}
+
+
+def move(me: str | None, task_id: str, status: str, note: str = "", agent: str | None = None, path=None) -> dict:
+    if status not in STATUSES:
+        raise ValueError(f"status must be one of {', '.join(STATUSES)}")
+    if agent and status == "done":
+        raise ValueError("an AI agent can move a task to review, not done — a teammate checks it and marks it done")
+    r = root(path)
+    plan = load(r)
+    owner, t = _find(plan, task_id)
+    who = _actor(me)
+    t["status"] = status
+    t["done"] = status == "done"
+    if status == "todo":
+        t.pop("claimed_by", None)
+        t.pop("agent", None)
+    elif not t.get("claimed_by"):
+        t["claimed_by"] = who
+    if status == "done":
+        t["done_by"] = who
+    write_files(plan, r)
+    ev = log_activity(r, who, status, note, task_id, agent)
+    if status == "review":  # ask the owner (or the team, if the owner did it) to look
+        reviewers = [owner] if owner != who else [m["name"] for m in plan["members"] if m["name"] != who][:1]
+        if reviewers:
+            _feed_append(r, {"t": time.strftime("%Y-%m-%d %H:%M"), "from": _who(ev), "to": reviewers, "kind": "review",
+                             "msg": f"**{task_id}** is ready for review: {t['do'][:120]}" + (f"\n> {note}" if note else "")})
+    return {"task": t, "owner": owner, "event": ev}
+
+
+def comment(me: str | None, task_id: str, text: str, agent: str | None = None, path=None) -> dict:
+    r = root(path)
+    plan = load(r)
+    owner, t = _find(plan, task_id)
+    who = _actor(me)
+    ev = log_activity(r, who, "comment", text, task_id, agent)
+    notify = {owner, t.get("claimed_by") or owner} - {who}
+    if notify:
+        _feed_append(r, {"t": time.strftime("%Y-%m-%d %H:%M"), "from": _who(ev), "to": sorted(notify), "kind": f"comment on {task_id}",
+                         "msg": text})
+    return ev
+
+
+def post(me: str | None, text: str, channel: str = "general", agent: str | None = None, task: str | None = None, path=None) -> dict:
+    """A progress update in a channel (#general, #frontend, #fieldwork …) — what ProBu's agents do after each step."""
+    return log_activity(root(path), _actor(me), "post", text, task, agent, channel or "general")
+
+
+def board(path=None) -> dict:
+    plan = load(root(path))
+    cols = {s: [] for s in STATUSES}
+    for owner, t in _all_tasks(plan):
+        cols[status_of(t)].append({"id": t["id"], "owner": owner, "do": t["do"], "due": t["due"],
+                                   "claimed_by": t.get("claimed_by"), "agent": t.get("agent")})
+    return cols
+
+
+def render_board(cols: dict) -> str:
+    out = []
+    for s in STATUSES:
+        out.append(f"## {STATUS_LABEL[s]} ({len(cols[s])})")
+        for t in cols[s][:12 if s != "done" else 5]:
+            by = ""
+            if t["claimed_by"] and s in ("doing", "review"):
+                by = f" · {t['agent'] + ' for ' if t['agent'] else ''}{t['claimed_by']}"
+            out.append(f"- {t['id']} [{t['owner']}{by}] {t['do'][:90]}")
+        if len(cols[s]) > (12 if s != "done" else 5):
+            out.append(f"- … {len(cols[s]) - (12 if s != 'done' else 5)} more")
+    return "\n".join(out)
 
 
 def install_hook(path=None) -> Path | None:

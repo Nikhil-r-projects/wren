@@ -87,6 +87,22 @@ so **every teammate's AI agent works from the same contract**.
 | `wren team announce "…" --to backend` | Tell a role or person about a change. |
 | `wren team scenarios` | The 30 scenarios Wren handles (hackathon and company). |
 
+**One board for people and their AI agents.** Every task moves To do → In progress → In review → Done, and the
+timeline in `.wren-team/activity.jsonl` shows who did what — a teammate or the agent working for them.
+
+| Command | What it does |
+|---|---|
+| `wren team board` | The shared board, with who (or which agent) holds each task. |
+| `wren team claim be-2 --agent "Claude Code"` | Claim a task before starting, so nobody does it twice. The owner is told. |
+| `wren team post "stubs return mocks" --channel backend` | A short progress update in a channel. |
+| `wren team comment be-2 "check the 404 shape"` | Comment on a task; the owner and whoever holds it are told. |
+| `wren team review be-2 "all routes stubbed"` | Hand it over for review. **Agents stop here** — only a person runs `wren team done`. |
+| `wren team activity` | The timeline. Also in the web panel's **Team** tab, where you can mark reviewed work done or send it back. |
+
+AI agents get the same moves over MCP (`team_board`, `team_claim`, `team_post`, `team_comment`, `team_review`,
+`team_activity`), and `AGENTS.md` tells them to claim first and finish at review. Idea credit: ProBu
+("your team and AI, on the same page").
+
 ## DebtSight — technical debt, whole repo
 `wren debt` (or Mishti → Tech-debt scan) scans every file: complexity, nesting and long functions per language,
 copy-paste across files, risky calls (eval/exec, pickle, SQL built from strings, TLS off, hard-coded keys — redacted),
