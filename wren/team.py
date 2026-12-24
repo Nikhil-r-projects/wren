@@ -19,10 +19,14 @@ Everything is plain files in `.wren-team/` committed to the repo.
 """
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import os
 import re
+import secrets
 import subprocess
+import sys
 import time
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -36,7 +40,13 @@ ROLES = {
     "mobile": {"paths": ["mobile/"], "does": "mobile app screens using the same API client contract"},
     "devops": {"paths": ["deploy/", ".github/", "docker-compose.yml"], "does": "deploy, CI, env, demo infra"},
     "pitch": {"paths": ["docs/", "pitch/", "README.md"], "does": "research, slides, demo script, video, README"},
+    # agent projects (an AI agent team doing a chore unattended, e.g. overnight)
+    "agents": {"paths": ["agents/"], "does": "the agent team: roles, prompts, tool calls, hand-offs between agents"},
+    "integrations": {"paths": ["integrations/"], "does": "one client per outside tool the agents call (code host, coding agent, "
+                     "quality scanner), each with a fake mode"},
+    "reliability": {"paths": ["runner/"], "does": "the unattended loop: job queue, checkpoints, resume after a crash, run log"},
 }
+DEFAULT_ROLES = {"agents": ["agents", "integrations", "reliability", "pitch", "devops"]}
 
 STACKS = {
     "react-fastapi": {
@@ -57,6 +67,13 @@ STACKS = {
         "frontend": {"dir": "app", "lang": "ts", "api": "lib/api.ts", "types": "lib/types.ts", "run": "npm install && npm run dev", "port": 3000},
         "backend": {"dir": "app/api", "lang": "ts", "api": "app/api", "types": "lib/types.ts", "run": "npm run dev", "port": 3000},
         "ml": {"dir": "ml", "lang": "py", "api": "ml/predict.py", "run": "cd ml && python predict.py --selftest"},
+    },
+    "agents": {
+        "agents": {"dir": "agents", "lang": "py", "api": "agents/graph.py", "run": "python -m agents.graph --dry-run"},
+        "integrations": {"dir": "integrations", "lang": "py", "api": "integrations/__init__.py",
+                         "run": "python -m integrations --fake --selftest"},
+        "reliability": {"dir": "runner", "lang": "py", "api": "runner/main.py", "types": "runner/job.py",
+                        "run": "python -m runner.main --resume", "port": 8000},
     },
 }
 
@@ -90,21 +107,316 @@ def plan_path(path=None) -> Path:
     return root(path) / TEAM_DIR / "plan.json"
 
 
-def load(path=None) -> dict | None:
+def load(path=None, raw: bool = False) -> dict | None:
+    """The team plan as everyone sees it: plan.json (written once by init) + every change file + every
+    teammate's status file. Nothing shared is rewritten after init, so four people pushing at once don't
+    conflict: each change, feed entry and status lives in its own file."""
     pp = plan_path(path)
-    return json.loads(pp.read_text(encoding="utf-8")) if pp.exists() else None
+    if not pp.exists():
+        return None
+    base = json.loads(pp.read_text(encoding="utf-8"))
+    return base if raw else effective(base, pp.parent.parent)
 
 
 def save(plan: dict, path=None) -> Path:
     pp = plan_path(path)
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    keep = {k: v for k, v in plan.items() if k not in ("status", "tasks", "unapplied_renames")}
+    pp.write_text(json.dumps(keep, indent=2), encoding="utf-8")
     return pp
+
+
+def write_atomic(f: Path, text: str) -> Path:
+    """Readers on other processes never see a half-written team file."""
+    import tempfile
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=f".{f.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as h:
+            h.write(text)
+        os.replace(tmp, f)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return f
+
+
+COORD = ("changes", "status", "feed")   # the team files people publish; everything else in .wren-team/ is generated
+
+
+def private_dir(r: Path) -> Path:
+    """This machine's own team state (read cursors, a copy of main's team files). Never committed."""
+    d = r / ".wren"
+    d.mkdir(parents=True, exist_ok=True)
+    gi = d / ".gitignore"
+    old = gi.read_text(encoding="utf-8") if gi.exists() else "index.json\ncache/\n"
+    if "team-*" not in old:
+        gi.write_text(old + ("" if old.endswith("\n") else "\n") + "team-*\n", encoding="utf-8")
+    return d
+
+
+def snapshot_dir(r: Path) -> Path:
+    return private_dir(r) / "team-main"
+
+
+def _coord_files(r: Path, sub: str, pattern: str) -> dict[str, Path]:
+    """name → file, from the checkout and from the last copy of origin/main's team files (the checkout wins).
+    So a teammate on a task branch still sees claims and messages published to main."""
+    out: dict[str, Path] = {}
+    for base in (snapshot_dir(r) / TEAM_DIR / sub, r / TEAM_DIR / sub):
+        if base.exists():
+            out.update({f.name: f for f in base.glob(pattern)})
+    return dict(sorted(out.items()))
+
+
+def _read_obj(f: Path) -> dict | None:
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def _list(x) -> list:
+    return x if isinstance(x, list) else []
+
+
+_warned: set = set()
+
+
+def _skipped(f: Path, part: str = "") -> None:
+    """Say once which hand-broken team file (or part of one) is being ignored, so nobody wonders where it went."""
+    key = f"{f}|{part}"
+    if key not in _warned:
+        _warned.add(key)
+        what = f"broken {part} in" if part else "unreadable"
+        print(f"wren: skipping {what} team file {f.name} ({f.parent.name}/) — fix or delete it", file=sys.stderr)
+
+
+def _keep(f: Path, part: str, items: list, ok) -> list:
+    good = [x for x in items if ok(x)]
+    if len(good) != len(items):
+        _skipped(f, part)
+    return good
+
+
+def _is_str(*xs) -> bool:
+    return all(isinstance(x, str) and x for x in xs)
+
+
+def changes(r: Path, plan_id: str = "") -> list[dict]:
+    out = []
+    for f in _coord_files(r, "changes", "*.json").values():
+        ch = _read_obj(f)
+        if not ch or not isinstance(ch.get("id"), str) or not isinstance(ch.get("ops", {}), dict):
+            _skipped(f)  # unreadable or hand-broken file: skip it rather than stop the whole team
+            continue
+        if plan_id and ch.get("plan") != plan_id:
+            continue  # belongs to an earlier plan that `wren team init` replaced (or predates plan ids)
+        ops = ch.get("ops", {})
+        for k in ("add_endpoints", "add_fields", "rename"):
+            if k in ops and not isinstance(ops[k], list):
+                _skipped(f, k)  # wrong shape: say which file instead of quietly treating it as empty
+        if "actions" in ch and not isinstance(ch["actions"], list):
+            _skipped(f, "actions")
+        for k in ("task_id", "due", "from", "kind"):  # used as text (task ids, file names, labels)
+            if k in ch and not isinstance(ch[k], str):
+                _skipped(f, k)
+                ch.pop(k)
+        ch["ops"] = {
+            "add_endpoints": _keep(f, "endpoint", _list(ops.get("add_endpoints")), lambda x: isinstance(x, dict)
+                                   and _is_str(x.get("id"), x.get("method"), x.get("path"), x.get("owner"))
+                                   and bool(re.fullmatch(EID, x["id"]))  # also a file name: no ../
+                                   and isinstance(x.get("consumers"), list) and all(_is_str(c) for c in x["consumers"])
+                                   and isinstance(x.get("request", {}), dict)),
+            "add_fields": _keep(f, "field", _list(ops.get("add_fields")), lambda x: isinstance(x, dict)
+                                and _is_str(x.get("name"), x.get("type"))),
+            # [old, new] or [old, new, endpoint id]; the id keeps a reused path from catching the wrong endpoint
+            "rename": _keep(f, "rename", _list(ops.get("rename")), lambda x: isinstance(x, list) and len(x) in (2, 3)
+                            and _is_str(*x))}
+        ch["actions"] = _keep(f, "action", _list(ch.get("actions")), lambda a: isinstance(a, list) and len(a) == 2
+                              and all(isinstance(y, str) for y in a))
+        out.append(ch)
+    return out
+
+
+def status_path(r: Path, name: str) -> Path:
+    plan = load(r, raw=True) or {}
+    m = member(plan, name)
+    return r / TEAM_DIR / "status" / f"{m['handle'] if m else snake(name)}.json"
+
+
+def _order(d: dict) -> tuple:
+    """Which copy of a status file is newer: its edit counter first (bumped past every copy seen when saving),
+    then its timestamp for files written before the counter existed."""
+    rev = d.get("rev", 0)
+    return (rev if isinstance(rev, int) and not isinstance(rev, bool) else 0, str(d.get("seen", "")))
+
+
+def status_of(r: Path, name: str, plan_id: str = "", main_only: bool = False) -> dict:
+    """The newer of the checkout's copy and main's copy (main wins a tie). main_only: main's copy alone."""
+    fname = f"{snake(name)}.json"
+    best, best_f = None, None
+    places = [snapshot_dir(r) / TEAM_DIR / "status" / fname] + ([] if main_only else [r / TEAM_DIR / "status" / fname])
+    for f in places:
+        d = _read_obj(f) if f.exists() else None
+        if d is None and f.exists():
+            _skipped(f)
+        if d and plan_id and d.get("plan", "") != plan_id:
+            continue  # a copy from a replaced plan never outranks a copy of the current one
+        if d and (best is None or _order(d) > _order(best)):  # a tie goes to main (listed first)
+            best, best_f = d, f
+    d = best or {}
+    st = {"done": (_skipped(best_f, "done") or []) if best and "done" in d and not isinstance(d["done"], list) else
+          _keep(best_f, "done", _list(d.get("done")), lambda x: isinstance(x, str) and x) if best else [],
+          "claims": (_skipped(best_f, "claims") or []) if best and "claims" in d and not isinstance(d["claims"], list) else
+          _keep(best_f, "claim", _list(d.get("claims")), lambda c: isinstance(c, dict)
+                          and isinstance(c.get("what"), str) and isinstance(c.get("task", ""), str)
+                          and isinstance(c.get("owner", ""), str) and isinstance(c.get("t", ""), str)) if best else [],
+          "rev": _order(d)[0],
+          "agent": d.get("agent", "") if isinstance(d.get("agent", ""), str) else "", "seen": str(d.get("seen", "")),
+          "plan": d.get("plan", "")}
+    if plan_id and st["plan"] != plan_id:  # records from a plan that was replaced, or from before plan ids
+        st.update(done=[], claims=[])
+    return st
+
+
+class _Locked:
+    """One read-modify-write of a member's status at a time on this machine (lock file in .wren/)."""
+
+    def __init__(self, r: Path, name: str):
+        self.f = private_dir(r) / f"team-lock-{snake(name)}"
+
+    def __enter__(self):
+        deadline = time.time() + 15
+        while True:
+            try:
+                os.close(os.open(self.f, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.f.stat().st_mtime > 60:  # left behind by a crashed run
+                        self.f.unlink()
+                        continue
+                except OSError:
+                    continue
+                if time.time() > deadline:
+                    raise ValueError(f"another wren command is updating {self.f.name[10:]}'s status — try again")
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        try:
+            self.f.unlink()
+        except OSError:
+            pass
+
+
+def _restore_parked_status(r: Path, name: str) -> None:
+    rel = f"{TEAM_DIR}/status/{snake(name)}.json"
+    if (_parking(r) / rel).exists() and _unpark(r, [rel]):  # newer copy (by rev) stays; the other goes to team-kept/
+        raise ValueError(f"couldn't restore your parked status ({_parking(r) / rel}) — nothing was changed. Free up "
+                         "disk space or fix permissions under .wren/, then try again")
+
+
+def update_status(r: Path, name: str, change) -> dict:
+    """Read your status, apply change(st) and save — under a lock, so two commands can't lose each other's edit."""
+    with _Locked(r, name):
+        _restore_parked_status(r, name)  # a killed sync may hold your newest status: build on it, not past it
+        st = status_of(r, name, (load(r, raw=True) or {}).get("plan_id", ""))
+        out = change(st)
+        save_status(r, name, st)
+        return out if out is not None else st
+
+
+def save_status(r: Path, name: str, st: dict) -> Path:
+    f = r / TEAM_DIR / "status" / f"{snake(name)}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    st = {k: v for k, v in st.items() if k not in ("seen", "rev")}
+    st["plan"] = (load(r, raw=True) or {}).get("plan_id", "")
+    parked = _parking(r) / TEAM_DIR / "status" / f.name  # a copy a killed sync left parked counts too
+    revs = [_order(_read_obj(x) or {})[0] for x in (f, snapshot_dir(r) / TEAM_DIR / "status" / f.name, parked)
+            if x.exists()]
+    st["rev"] = max(revs, default=0) + 1  # newer than every copy this edit was based on
+    t = time.time()
+    st["seen"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"
+    return write_atomic(f, json.dumps(st, indent=2))
+
+
+def _replay_renames(plan: dict, pending: list) -> None:
+    """Apply every waiting rename that can apply now; a rename of a path an earlier rename creates waits for it."""
+    progress = True
+    while pending and progress:  # a rename of a path an earlier rename creates waits for that rename
+        progress = False
+        for rn in list(pending):
+            if any(norm_path(e["path"]) == norm_path(rn[1]) for e in plan["endpoints"]):
+                continue  # target taken (maybe by a rename still waiting): never merge two endpoints into one path
+            hit = [e for e in plan["endpoints"] if norm_path(e["path"]) == norm_path(rn[0])
+                   and (len(rn) < 3 or e["id"] in rn[2].split(","))]
+            for e in hit:
+                e["path"] = rn[1]
+            if hit:
+                pending.remove(rn)
+                progress = True
+
+
+def effective(base: dict, r: Path) -> dict:
+    plan = copy.deepcopy(base)
+    legacy = plan.pop("tasks", {}) or {}
+    pid = base.get("plan_id", "")
+    chs = changes(r, pid)
+    pending: list[list] = []
+    for ch in chs:
+        ops = ch.get("ops", {})
+        pending += list(ops.get("rename", []))
+        have = {e["id"] for e in plan["endpoints"]}
+        plan["endpoints"] += [e for e in ops.get("add_endpoints", []) if isinstance(e, dict) and e.get("id") not in have
+                              and {"method", "path"} <= set(e)]
+        names = {f["name"] for f in plan["entity"]["fields"]}
+        plan["entity"]["fields"] += [f for f in ops.get("add_fields", []) if isinstance(f, dict) and f.get("name") not in names]
+        _replay_renames(plan, pending)  # after this change's additions: a rename may target a just-added endpoint
+    plan["unapplied_renames"] = [f"{rn[0]} → {rn[1]}" for rn in pending]
+    plan["version"] = base.get("version", 1) + len(chs)
+    tasks = make_tasks(plan, STACKS.get(plan["stack"], STACKS["react-fastapi"]))
+    done_ids: dict[str, set] = {}
+    for name, ts in legacy.items():  # plans written by older Wren kept tasks (and done flags) inside plan.json
+        have = {t["id"] for t in tasks.get(name, [])}
+        tasks.setdefault(name, []).extend(dict(t) for t in ts if t["id"] not in have)
+        done_ids.setdefault(name, set()).update(t["id"] for t in ts if t.get("done"))
+    for ch in chs:
+        prefix = "asg" if ch.get("kind") == "assign" else "feat"
+        for i, (who, what) in enumerate(ch.get("actions", []), 1):
+            if who in tasks and isinstance(what, str):
+                tid = ch.get("task_id") if prefix == "asg" and ch.get("task_id") else f"{prefix}-{ch['id']}-{i}"
+                tasks[who].append({"id": tid, "due": ch.get("due") or "next merge", "do": what, "done": False,
+                                   "from": ch.get("from", "")})
+    plan["status"] = {}
+    for m in plan["members"]:
+        st = status_of(r, m["name"], pid)
+        plan["status"][m["name"]] = st
+        done = done_ids.get(m["name"], set()) | set(st["done"])
+        for t in tasks.get(m["name"], []):
+            t["done"] = t["id"] in done
+    plan["tasks"] = tasks
+    return plan
 
 
 def snake(s: str) -> str:
     s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s)
     return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
+
+
+EID = r"[a-z_][a-z0-9_]{0,80}"   # endpoint ids are also file names (mocks/<id>.json): no ../, bounded length
+
+
+def endpoint_id(s: str, default: str = "new_endpoint", tag: bool = False, key: str = "") -> str:
+    """An endpoint id that change files will accept when they are read back (see EID). When the name had to be
+    shortened or prefixed (or tag=True), a short hash of the full input keeps two different paths from sharing an id."""
+    base = snake(s) or default
+    e = base if re.match(r"[a-z_]", base) else "ep_" + base
+    if tag or e != base or len(e) > 81:
+        h = hashlib.sha1((key or s).encode("utf-8")).hexdigest()[:8]  # key: the full path, when one exists
+        e = f"{e[:72].rstrip('_')}_{h}"
+    return e
 
 
 def camel(s: str) -> str:
@@ -123,17 +435,26 @@ def git(*args, cwd=None) -> str:
         return ""
 
 
-def parse_members(spec: str) -> list[dict]:
+def parse_members(spec: str, stack: str = "react-fastapi") -> list[dict]:
     """'Asha:frontend, Ravi:backend, Meera:ml, Kiran:pitch' (role optional; defaults by order)."""
-    default_roles = ["frontend", "backend", "ml", "pitch", "devops"]
+    default_roles = DEFAULT_ROLES.get(stack, ["frontend", "backend", "ml", "pitch", "devops"])
     out = []
     for i, part in enumerate(x.strip() for x in (spec or "").split(",") if x.strip()):
         name, _, role = part.partition(":")
         role = (role or default_roles[min(i, len(default_roles) - 1)]).strip().lower()
         if role not in ROLES:
             role = "frontend" if "front" in role or "ui" in role else "backend" if "back" in role or "api" in role else \
-                "ml" if role in ("ai", "data", "model") else "pitch"
-        out.append({"name": name.strip(), "role": role, "handle": snake(name)})
+                "ml" if role in ("ai", "data", "model") else "agents" if "agent" in role else \
+                "integrations" if "integrat" in role or "tool" in role else \
+                "reliability" if role in ("runner", "infra", "sre", "ops-runner") or "reliab" in role else \
+                "devops" if role in ("ci", "ops", "quality") else "pitch"
+        h = snake(name)
+        if not h:
+            raise ValueError(f"teammate name {name!r} has no letters or digits")
+        mine = {h, name.strip().lower()}
+        if any(mine & {x["handle"], x["name"].lower()} for x in out):  # 'Anne-Marie'/'Anne Marie', 'MeeraK'/'meerak'
+            raise ValueError(f"two teammates can't be told apart ({name.strip()!r}) — give them distinct names")
+        out.append({"name": name.strip(), "role": role, "handle": h})
     return out or [{"name": "You", "role": "backend", "handle": "you"}]
 
 
@@ -153,7 +474,74 @@ def entity_from(idea: str) -> str:
 
 
 # ---------------------------------------------------------------- 1. init: the hour-1 plan
-def make_plan(idea: str, members: list[dict], stack: str = "react-fastapi", hours: int = 24) -> dict:
+def _cadence(hours: float) -> dict:
+    """Merge rhythm that fits the event: a 24h sprint merges every 2h, a 6-day online hackathon every 4h."""
+    long = hours > 36
+    return {"branches": "short-lived: <handle>/<task-id> (e.g. asha/fe-2)", "merge_every_hours": 4 if long else 2,
+            "max_branch_age_hours": 12 if long else 4, "freeze_at": round(hours * 0.8, 1)}
+
+
+MUST_ROLE_WORDS = [
+    ("devops", r"sonar|quality gate|\bci\b|lint|coverage|deploy|pipeline"),
+    ("reliability", r"restart|resume|plug|crash|unattended|uptime|checkpoint|\blog\b|hours? of|overnight|long run"),
+    ("pitch", r"video|demo|slides|readme|pitch|submission|write-?up|blog|deck"),
+    ("integrations", r"integrat|api key|sdk|webhook|github|coding agent"),
+    ("agents", r"\bagents?\b|framework|orchestr|prompt|llm|multi-agent"),
+    ("frontend", r"\bui\b|screen|dashboard|frontend"),
+    ("backend", r"endpoint|database|backend|auth"),
+    ("ml", r"model|dataset|accuracy|predict"),
+]
+
+
+def plan_must(items: list[str], members: list[dict]) -> list[dict]:
+    """Hackathon must-haves ("Sonar gate@Ravi, 3-min video") → one owner each, so nothing that qualifies you is orphaned."""
+    out, load_ = [], {m["name"]: 0 for m in members}
+    for i, raw in enumerate((x.strip() for x in items if x and x.strip()), 1):
+        what, _, who = raw.partition("@")
+        owner = next((m["name"] for m in members if who and m["name"].lower() == who.strip().lower()), None)
+        if not owner:
+            for role, pat in MUST_ROLE_WORDS:
+                if re.search(pat, what, re.I):
+                    owner = next((m["name"] for m in members if m["role"] == role), None)
+                    if owner:
+                        break
+        owner = owner or min(load_, key=lambda n: load_[n])
+        load_[owner] = load_.get(owner, 0) + 1
+        out.append({"id": f"must-{i}", "what": what.strip(), "owner": owner})
+    return out
+
+
+DUE_RE = re.compile(r"by (\d+(?:\.\d+)?)h")
+MAX_DUE_HOURS = 24 * 30
+
+
+def due_hours(due: str) -> float | None:
+    m = DUE_RE.search(due if isinstance(due, str) else "")
+    if not m:
+        return None
+    h = float(m.group(1))
+    return h if h <= MAX_DUE_HOURS else None
+
+
+def due_clock(plan: dict, due: str) -> str:
+    """'by 8.6h' → 'Thu 17 Dec 21:10' using the plan's start time; '' if unknown."""
+    h = due_hours(due)
+    if h is None:
+        return ""
+    try:
+        start = time.mktime(time.strptime(plan.get("created", ""), "%Y-%m-%dT%H:%M:%S"))
+        return time.strftime("%a %d %b %H:%M", time.localtime(start + h * 3600))
+    except (ValueError, OverflowError, OSError, TypeError):
+        return ""
+
+
+def make_plan(idea: str, members: list[dict], stack: str = "react-fastapi", hours: int = 24,
+              must: list[str] | None = None) -> dict:
+    if stack == "agents":
+        plan = make_agent_plan(idea, members, hours)
+        plan["must"] = plan_must(must or [], members)
+        plan["tasks"] = make_tasks(plan, STACKS["agents"])
+        return plan
     st = STACKS.get(stack, STACKS["react-fastapi"])
     ent = entity_from(idea)
     E, plural = pascal(ent), snake(ent) + "s"
@@ -187,7 +575,7 @@ def make_plan(idea: str, members: list[dict], stack: str = "react-fastapi", hour
                           "response": {"score": "number", "label": "string", "explanation": "string"}})
     for e in endpoints:
         e["owner"] = "backend"
-        e["consumers"] = ["frontend"] + (["mobile"] if "mobile" in roles else [])
+        e["consumers"] = [r for r in ("frontend", "mobile") if r in roles] or ["frontend"]
     modules = []
     for m in members:
         r = m["role"]
@@ -202,13 +590,63 @@ def make_plan(idea: str, members: list[dict], stack: str = "react-fastapi", hour
                 {"name": "DATABASE_URL", "used_by": ["backend"], "example": "sqlite:///./dev.db"},
                 {"name": "ALLOWED_ORIGINS", "used_by": ["backend"], "example": f"http://localhost:{st['frontend']['port']}"}],
         "ports": {"frontend": st["frontend"]["port"], "backend": st["backend"]["port"]},
-        "git": {"branches": "short-lived: <handle>/<task-id> (e.g. asha/fe-2)", "merge_every_hours": 2,
-                "max_branch_age_hours": 4, "freeze_at": round(hours * 0.8, 1)},
+        "git": _cadence(hours), "must": plan_must(must or [], members),
     }
     if "ml" in roles:
         plan["env"].append({"name": "MODEL_PATH", "used_by": ["ml", "backend"], "example": "ml/model.onnx"})
     plan["tasks"] = make_tasks(plan, st)
     return plan
+
+def make_agent_plan(idea: str, members: list[dict], hours: int) -> dict:
+    """Plan for an agent project: the shared contract is the Job the agents hand each other, the run log and a
+    small status API the demo reads, not a CRUD app."""
+    roles = {m["role"] for m in members}
+    api_role = "reliability" if "reliability" in roles else members[0]["role"]
+    fields = [
+        {"name": "id", "type": "string", "note": "uuid"},
+        {"name": "kind", "type": "string", "note": "the chore, e.g. issue_triage | flaky_test | dependency_update"},
+        {"name": "target", "type": "string", "note": "repo, issue or file the job works on"},
+        {"name": "status", "type": "string", "note": "queued | running | needs_review | done | failed"},
+        {"name": "attempt", "type": "number", "note": "1.. ; resume continues the same attempt"},
+        {"name": "agent", "type": "string", "note": "which agent holds it now"},
+        {"name": "checkpoint", "type": "string", "note": "last finished step, so a restart resumes here"},
+        {"name": "started_at", "type": "datetime"},
+        {"name": "finished_at", "type": "datetime"},
+        {"name": "result_url", "type": "string", "note": "PR / comment / report link"},
+    ]
+    endpoints = [
+        {"id": "health", "method": "GET", "path": "/api/health", "response": {"ok": "boolean"}},
+        {"id": "list_jobs", "method": "GET", "path": "/api/jobs", "query": ["limit", "cursor", "status"],
+         "response": {"items": "Job[]", "next_cursor": "string|null"}},
+        {"id": "get_job", "method": "GET", "path": "/api/jobs/{id}", "response": "Job"},
+        {"id": "list_runs", "method": "GET", "path": "/api/runs", "response": {"items": "Run[]"},
+         "note": "one run = one unattended session; read from the run log"},
+    ]
+    for e in endpoints:
+        e["owner"] = api_role
+        e["consumers"] = sorted(roles & {"pitch", "agents", "frontend"}) or ["pitch"]
+    st = STACKS["agents"]
+    modules = []
+    for m in members:
+        info = st.get(m["role"], {})
+        paths = [info["dir"] + "/"] if info.get("dir") else ROLES[m["role"]]["paths"]
+        modules.append({"name": m["role"], "owner": m["name"], "paths": paths, "does": ROLES[m["role"]]["does"]})
+    return {
+        "version": 1, "idea": idea, "stack": "agents", "hours": hours, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "members": members, "modules": modules, "entity": {"name": "Job", "fields": fields}, "endpoints": endpoints,
+        "conventions": {**{k: v for k, v in CONVENTIONS.items() if k not in ("money", "pagination")},
+                        "run_log": "one JSON object per line: {ts, run_id, job_id, agent, step, action, result, ms}",
+                        "checkpoints": "write after every finished step; never hold state only in memory",
+                        "agent_io": "agents take a Job and return a Job; no agent edits another agent's prompt file"},
+        "env": [{"name": "GITHUB_TOKEN", "used_by": ["integrations"], "example": "ghp_xxx (fine-grained, one repo)"},
+                {"name": "SONAR_TOKEN", "used_by": ["devops", "integrations"], "example": "squ_xxx"},
+                {"name": "SONAR_HOST_URL", "used_by": ["devops", "integrations"], "example": "https://sonarcloud.io"},
+                {"name": "LLM_API_KEY", "used_by": ["agents"], "example": ""},
+                {"name": "RUN_LOG_PATH", "used_by": ["reliability"], "example": "logs/run.jsonl"},
+                {"name": "CHECKPOINT_DIR", "used_by": ["reliability"], "example": ".checkpoints"}],
+        "ports": {"status_api": 8000},
+        "git": _cadence(hours),
+    }
 
 
 def make_tasks(plan: dict, st: dict) -> dict:
@@ -255,6 +693,39 @@ def make_tasks(plan: dict, st: dict) -> dict:
         elif r == "mobile":
             steps = [("mo-1", t(0.1), "Generate the API client from `.wren-team/openapi.yaml`; same function names as the web client."),
                      ("mo-2", t(0.5), "Build the one core flow on a real phone."), ("mo-3", t(0.65), "Feature freeze; record demo.")]
+        elif r == "agents":
+            steps = [
+                ("ag-1", t(0.04), "Write `agents/graph.py`: one function per agent (e.g. planner → worker → reviewer). Each takes a "
+                 f"`{E}` (see `.wren-team/contract.py`) and returns a `{E}`. Stub them to return a fixed result first so the "
+                 "runner can wire the loop today."),
+                ("ag-2", t(0.25), "Make ONE chore work end to end on a real repo (e.g. triage 5 real issues). Save the prompts and "
+                 "outputs as evidence."),
+                ("ag-3", t(0.45), "Reviewer agent: rejects a change that fails tests or the quality gate, retries at most N times, then "
+                 f"sets `{E}.status = \"failed\"` with the reason. No silent loops."),
+                ("ag-4", t(0.6), "Guards: max time and tokens per job, and stop-and-ask instead of guessing on risky actions."),
+            ]
+        elif r == "integrations":
+            steps = [
+                ("in-1", t(0.05), "`integrations/`: one client per outside tool, one function per call, each with `fake=True` that "
+                 "returns a recorded response, so agents and runner can work before keys arrive."),
+                ("in-2", t(0.25), "Real calls with keys from env (see `.env.example`): timeouts, retry with backoff, rate limits."),
+                ("in-3", t(0.4), "Record 3 real responses per tool into `.wren-team/mocks/` for tests and the demo."),
+            ]
+        elif r == "reliability":
+            steps = [
+                ("re-1", t(0.05), f"`runner/main.py`: loop that takes queued `{E}`s, calls the agents, and writes every step as one "
+                 "JSON line to `RUN_LOG_PATH` (format in TEAM.md conventions)."),
+                ("re-2", t(0.25), "Checkpoint after each step to `CHECKPOINT_DIR`; `--resume` continues the job that was running. "
+                 "Test it: kill -9 mid-job, restart, the same job finishes (pull-the-plug test)."),
+                ("re-3", t(0.45), "Unattended 1h rehearsal, fix what broke, then start the full long run early (not on the last "
+                 "night). Keep the log file."),
+                ("re-4", t(0.6), "Status API from the run log: " + ", ".join(f"`{e['method']} {e['path']}`" for e in eps) + "."),
+            ]
+        elif r == "devops" and plan.get("stack") == "agents":
+            steps = [("op-1", t(0.05), "CI on every push: tests + the quality scan; the build fails when the quality gate fails."),
+                     ("op-2", t(0.1), "Secrets only in CI/env (never in git); `.env.example` lists every key."),
+                     ("op-3", t(0.4), "A machine for the long run that won't sleep or reboot, plus an alert if the run log goes "
+                      "quiet for 15 min.")]
         elif r == "devops":
             steps = [("op-1", t(0.08), "Deploy skeletons of frontend + backend (free tiers) and paste URLs in README."),
                      ("op-2", t(0.1), "CI: run `wren team check --strict` + tests on every push."),
@@ -265,6 +736,9 @@ def make_tasks(plan: dict, st: dict) -> dict:
                      ("pi-3", t(0.6), "Demo script that follows the exact API flow; keep it under 3 minutes."),
                      ("pi-4", t(0.85), "Rehearse 3×; record the fallback video; README with run steps.")]
         out[m["name"]] = [{"id": i, "due": d, "do": x, "done": False} for i, d, x in steps]
+    for mu in plan.get("must", []):  # hackathon must-haves: each one is a task with a single owner
+        if mu["owner"] in out:
+            out[mu["owner"]].append({"id": mu["id"], "due": t(0.9), "do": f"Must-have to qualify: {mu['what']}", "done": False})
     return out
 
 
@@ -318,8 +792,11 @@ def mock_for(plan: dict) -> dict:
     sample = {"string": "example", "number": 0.5, "boolean": True, "datetime": "2026-12-04T09:30:00Z"}
     item = {f["name"]: sample.get(f["type"], "x") for f in plan["entity"]["fields"]}
     item["id"] = "7b0e6c1e-0000-4000-8000-000000000001"
-    item["status"] = "open"
-    return {f"{e['id']}.json": ({"items": [item], "next_cursor": None} if e["id"].startswith("list_") else
+    item["status"] = "queued" if plan.get("stack") == "agents" else "open"
+    run = {"run_id": "run-0001", "started_at": "2026-12-04T22:00:00Z", "finished_at": None, "jobs_done": 3, "jobs_failed": 0,
+           "log": "logs/run.jsonl"}
+    return {f"{e['id']}.json": ({"items": [run]} if e["id"] == "list_runs" and plan.get("stack") == "agents" else
+                                {"items": [item], "next_cursor": None} if e["id"].startswith("list_") else
                                 {"ok": True} if e["id"] == "health" else
                                 {"score": 0.82, "label": "high", "explanation": "stub"} if e["id"] == "predict" else item)
             for e in plan["endpoints"]}
@@ -335,9 +812,12 @@ def render_tasks(plan: dict, name: str) -> str:
         lines += [f"**Run:** `{st['run']}`", ""]
     lines += ["## Procedure", ""]
     for t in plan["tasks"].get(name, []):
-        lines.append(f"- [{'x' if t['done'] else ' '}] **{t['id']}** ({t['due']}) — {t['do']}")
+        clock = due_clock(plan, t["due"])
+        lines.append(f"- [{'x' if t['done'] else ' '}] **{t['id']}** ({t['due']}{' · ' + clock if clock else ''}) — {t['do']}")
     lines += ["", "## Rules that keep the merge green",
               f"- Branch `{m['handle']}/<task-id>`, merge to main at least every {plan['git']['merge_every_hours']}h; never older than {plan['git']['max_branch_age_hours']}h.",
+              f"- Starting something? `wren team claim <task-id> --me {name}` first: it stops you if a teammate is already on it.",
+              f"- Give your AI agent `wren team prompt --me {name}` (or the `team_prompt` MCP tool) instead of a hand-written prompt.",
               "- Before every push: `wren team sync` then `wren team check` (the git hook does this for you).",
               "- Need something from another module? `wren team feature \"what you need\"` — never patch their files.",
               f"- Feature freeze at {plan['git']['freeze_at']}h."]
@@ -348,8 +828,7 @@ def write_files(plan: dict, path=None) -> list[Path]:
     r = root(path)
     d = r / TEAM_DIR
     (d / "mocks").mkdir(parents=True, exist_ok=True)
-    (d / "inbox").mkdir(exist_ok=True)
-    written = [save(plan, path)]
+    written: list[Path] = []
 
     def w(p: Path, text: str, overwrite=True):
         if overwrite or not p.exists():
@@ -357,21 +836,42 @@ def write_files(plan: dict, path=None) -> list[Path]:
             p.write_text(text, encoding="utf-8")
             written.append(p)
 
+    # generated views: on a merge conflict keep either side, `wren team sync` regenerates them from the source files
+    w(d / ".gitattributes", "".join(f"{g} merge={MERGE_DRIVER}\n" for g in GENERATED_IN_TEAM_DIR))
+    ga = r / ".gitattributes"
+    old_ga = ga.read_text(encoding="utf-8") if ga.exists() else ""
+    if MERGE_DRIVER not in old_ga:
+        w(ga, old_ga + ("\n" if old_ga and not old_ga.endswith("\n") else "") +
+          f"TEAM.md merge={MERGE_DRIVER}\n.github/CODEOWNERS merge={MERGE_DRIVER}\n")
+    w(d / "feed" / "README.md", "One file per message. `wren team announce` / `feature` / `assign` add files here; "
+      "`wren team sync` shows you the ones addressed to you.\n", overwrite=False)
     w(d / "openapi.yaml", openapi_yaml(plan))
     w(d / "contract.ts", contract_ts(plan))
     w(d / "contract.py", contract_py(plan))
+    mocks = (d / "mocks").resolve()
     for name, body in mock_for(plan).items():
-        w(d / "mocks" / name, json.dumps(body, indent=2))
+        target = (mocks / name).resolve()
+        if target.parent != mocks:  # an endpoint id from a hand-edited plan.json must not write outside mocks/
+            _skipped(d / "plan.json", f"endpoint id {name[:40]!r}")
+            continue
+        w(target, json.dumps(body, indent=2))
     conv = "\n".join(f"- **{k.replace('_', ' ')}:** {v}" for k, v in plan["conventions"].items())
     eps = "\n".join(f"| `{e['method']} {e['path']}` | `{e['id']}` | {e['owner']} | {', '.join(e['consumers'])} |" for e in plan["endpoints"])
     mods = "\n".join(f"| {m['name']} | {m['owner']} | {', '.join(m['paths'])} | {m['does']} |" for m in plan["modules"])
     w(r / "TEAM.md", f"# Team plan — {plan['idea']}\n\n_Generated by `wren team init` · stack `{plan['stack']}` · "
       f"{plan['hours']}h. Source of truth: `.wren-team/plan.json`._\n\n## Who owns what\n| Module | Owner | Paths | Does |\n|---|---|---|---|\n{mods}\n\n"
-      f"## API contract\n| Endpoint | Function name | Owner | Consumers |\n|---|---|---|---|\n{eps}\n\nTypes: `.wren-team/contract.ts`, "
+      f"## API contract\n| Endpoint | Function name | Owner | Consumers |\n|---|---|---|---|\n{eps}\n\n"
+      + "".join(f"> ⚠ Rename not applied (its target path is taken): `{x}`\n" for x in plan.get("unapplied_renames", []))
+      + ("\n" if plan.get("unapplied_renames") else "") + f"Types: `.wren-team/contract.ts`, "
       f"`.wren-team/contract.py` · OpenAPI: `.wren-team/openapi.yaml` · mocks: `.wren-team/mocks/`\n\n## Conventions (non-negotiable)\n{conv}\n\n"
       f"## Integration rhythm\n- Merge to main every {plan['git']['merge_every_hours']}h · branch age ≤ {plan['git']['max_branch_age_hours']}h · "
       f"freeze at {plan['git']['freeze_at']}h\n- Checkpoints: core flow end-to-end by {round(plan['hours'] * 0.4, 1)}h; "
-      f"full demo by {round(plan['hours'] * 0.65, 1)}h\n\n## Per-person procedures\n" +
+      f"full demo by {round(plan['hours'] * 0.65, 1)}h\n\n" + must_md(plan) +
+      "## Staying in sync\n- `wren team join --me <name> --agent \"<your AI agent>\"` once after cloning\n"
+      "- `wren team board` — who is doing what right now, what's unclaimed, must-haves\n"
+      "- `wren team claim <task-id>` before you start (blocks duplicate work) · `wren team done <task-id>` after\n"
+      "- `wren team prompt` — a ready prompt for your AI agent for your next task\n"
+      "- `wren team assign <name> \"<task>\"` — the lead hands out extra work\n\n## Per-person procedures\n" +
       "\n".join(f"- [{m['name']} ({m['role']})](.wren-team/tasks/{m['handle']}.md)" for m in plan["members"]) + "\n")
     for m in plan["members"]:
         w(d / "tasks" / f"{m['handle']}.md", render_tasks(plan, m["name"]))
@@ -390,13 +890,29 @@ def write_files(plan: dict, path=None) -> list[Path]:
         old = p.read_text(encoding="utf-8") if p.exists() else ""
         if "Team contract (Wren)" not in old:
             w(p, old + agents_note)
-    w(d / "feed.md", "# Team feed\n_Append-only. `wren team announce` / `feature` write here; `wren team sync` reads it._\n", overwrite=False)
     return written
 
 
-def init(idea: str, members: str, stack: str = "react-fastapi", hours: int = 24, path=None) -> tuple[dict, list[Path]]:
-    plan = make_plan(idea, parse_members(members), stack, hours)
-    return plan, write_files(plan, path)
+MERGE_DRIVER = "wren-generated"
+GENERATED_IN_TEAM_DIR = ["contract.ts", "contract.py", "openapi.yaml", "mocks/**", "tasks/**"]
+
+
+def must_md(plan: dict) -> str:
+    if not plan.get("must"):
+        return ""
+    done = {t["id"] for ts in plan.get("tasks", {}).values() for t in ts if t["done"]}
+    rows = "\n".join(f"- [{'x' if m['id'] in done else ' '}] **{m['what']}** — {m['owner']}" for m in plan["must"])
+    return f"## Must-haves to qualify\n{rows}\n\n"
+
+
+def init(idea: str, members: str, stack: str = "react-fastapi", hours: int = 24, path=None,
+         must: list[str] | None = None) -> tuple[dict, list[Path]]:
+    base = make_plan(idea, parse_members(members, stack), stack, hours, must)
+    base["plan_id"] = secrets.token_hex(4)  # status and change files from an older plan won't leak into this one
+    r = root(path)
+    pp = save(base, r)
+    plan = load(r)
+    return plan, [pp, *write_files(plan, r)]
 
 
 # ---------------------------------------------------------------- 2. check: drift and conflict detection
@@ -618,8 +1134,7 @@ def check(path=None, me: str | None = None) -> dict:
     # S12 contract file edited without an announcement in the feed
     if base and any(f.startswith(TEAM_DIR + "/plan.json") or f.endswith("openapi.yaml") for f in
                     git("diff", "--name-only", base, "HEAD", cwd=r).splitlines()):
-        feed = (r / TEAM_DIR / "feed.md")
-        if not feed.exists() or "contract" not in feed.read_text(encoding="utf-8")[-4000:]:
+        if "contract" not in recent_feed(r, 4000):
             findings.append(_f("S12", "high", "Contract changed with no announcement",
                                "Consumers will find out at integration time.", "Use `wren team feature` so the feed tells them.",
                                TEAM_DIR + "/plan.json", None, ["team"]))
@@ -644,22 +1159,56 @@ def render_check(findings, plan, s) -> str:
 
 
 # ---------------------------------------------------------------- 3. propagate: features, announcements, sync
-def _feed_append(r: Path, entry: dict):
-    d = r / TEAM_DIR
-    d.mkdir(exist_ok=True)
-    feed = d / "feed.md"
-    if not feed.exists():
-        feed.write_text("# Team feed\n", encoding="utf-8")
+def _stamp() -> str:
+    t = time.time()
+    return time.strftime("%Y%m%dT%H%M%S", time.localtime(t)) + f"{int(t * 1000) % 1000:03d}"
+
+
+def member(plan: dict, name: str | None) -> dict | None:
+    """Find a teammate by name or handle, case-insensitively ('perry', 'Perry', 'meera_k')."""
+    if name is None or name == "":
+        return None
+    n = str(name).strip().lower()
+    return next((m for m in plan.get("members", []) if n in (m["name"].lower(), m["handle"])), None)
+
+
+def has_role(plan: dict, role: str) -> bool:
+    return any(m["role"] == role for m in plan.get("members", []))
+
+
+def _feed_append(r: Path, entry: dict) -> Path:
+    """One file per message, so two teammates announcing at the same time never conflict."""
+    d = r / TEAM_DIR / "feed"
+    d.mkdir(parents=True, exist_ok=True)
     to = ", ".join(entry["to"])
-    block = (f"\n## {entry['t']} · {entry['from']} → {to} · {entry['kind']}\n{entry['msg']}\n"
+    block = (f"<!-- to: {','.join(entry['to'])} -->\n## {entry['t']} · {entry['from']} → {to} · {entry['kind']}\n{entry['msg']}\n"
              + "".join(f"- [ ] **{who}:** {what}\n" for who, what in entry.get("actions", [])))
-    with feed.open("a", encoding="utf-8") as f:
-        f.write(block)
-    for who in set(entry["to"]):
-        ib = d / "inbox" / f"{snake(who)}.md"
-        ib.parent.mkdir(exist_ok=True)
-        with ib.open("a", encoding="utf-8") as f:
-            f.write(block)
+    f = d / f"{_stamp()}-{snake(entry['from']) or 'someone'}-{secrets.token_hex(2)}.md"
+    return write_atomic(f, block)
+
+
+def feed_entries(r: Path) -> list[tuple[str, list[str], str]]:
+    """(file name, recipients, text) oldest first — from the checkout and from main's copy."""
+    out = []
+    for name, f in _coord_files(r, "feed", "*.md").items():
+        if name == "README.md":
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        m = re.match(r"<!-- to: (.*?) -->\n", text)
+        if not (text[m.end():] if m else text).strip():
+            continue  # an empty message file: nothing to show
+        out.append((name, [x for x in (m.group(1).split(",") if m else []) if x], text[m.end():] if m else text))
+    return out
+
+
+def recent_feed(r: Path, chars: int = 1500) -> str:
+    legacy = r / TEAM_DIR / "feed.md"
+    text = legacy.read_text(encoding="utf-8") if legacy.exists() else ""
+    text += "".join("\n" + t for _, _, t in feed_entries(r))
+    return text[-chars:]
 
 
 def announce(msg: str, to: list[str] | None = None, sender: str | None = None, path=None, kind="note") -> dict:
@@ -670,19 +1219,37 @@ def announce(msg: str, to: list[str] | None = None, sender: str | None = None, p
     for t in to or ["team"]:
         if t == "team":
             resolved += [n for n in names if n != sender] or ["team"]
+        elif t in ROLES:
+            resolved.append(owner_by_role(plan, t))
         else:
-            resolved.append(owner_by_role(plan, t) if t in ROLES else t)
+            mm = member(plan, t)
+            resolved.append(mm["name"] if mm else t)
     entry = {"t": time.strftime("%Y-%m-%d %H:%M"), "from": sender or os.environ.get("WREN_ME") or "someone",
              "to": sorted(set(resolved)), "kind": kind, "msg": msg}
-    _feed_append(r, entry)
+    entry["file"] = _feed_append(r, entry)
     return entry
 
 
 FEATURE_VERBS = re.compile(r"\b(add|need|show|let|allow|support|enable|rename|change)\b", re.I)
 
 
+def api_owner_role(plan: dict) -> str:
+    if has_role(plan, "backend"):
+        return "backend"
+    return next((e["owner"] for e in plan.get("endpoints", []) if has_role(plan, e["owner"])), plan["members"][0]["role"])
+
+
+def _write_change(r: Path, ch: dict) -> Path:
+    d = r / TEAM_DIR / "changes"
+    d.mkdir(parents=True, exist_ok=True)
+    ch["plan"] = (load(r, raw=True) or {}).get("plan_id", "")
+    f = d / f"{_stamp()}-{snake(ch.get('from', '')) or 'someone'}-{ch['id']}.json"
+    return write_atomic(f, json.dumps(ch, indent=2))
+
+
 def feature(desc: str, sender: str | None = None, path=None) -> dict:
-    """A teammate wants something new. Work out the additive contract change and who must act."""
+    """A teammate wants something new. Work out the additive contract change and who must act.
+    Stored as its own file in .wren-team/changes/, so two features on the same evening don't collide."""
     r = root(path)
     plan = load(r)
     if not plan:
@@ -691,77 +1258,680 @@ def feature(desc: str, sender: str | None = None, path=None) -> dict:
     ent = snake(E)
     plural = ent + "s"
     words = [w for w in re.findall(r"[a-z]+", desc.lower()) if w not in STOP and not FEATURE_VERBS.match(w)]
+    api_role = api_owner_role(plan)
+    consumers = [x for x in ("frontend", "mobile") if has_role(plan, x)] or [x for x in ("pitch",) if has_role(plan, x)]
+    ops: dict[str, list] = {"add_endpoints": [], "add_fields": [], "rename": []}
     actions, change = [], []
     rename = re.search(r"rename\s+(\S+)\s+to\s+(\S+)", desc)
     newpath = re.search(r"(/api/[^\s]+)", desc)
+    have = {e["id"] for e in plan["endpoints"]}
     if rename:
         old, new = rename.groups()
-        for e in plan["endpoints"]:
-            if norm_path(e["path"]) == norm_path(old):
-                e["path"] = new
-                change.append(f"renamed `{old}` → `{new}` (breaking: keep the old path as an alias for 2h)")
+        if any(norm_path(e["path"]) == norm_path(new) for e in plan["endpoints"]):
+            change.append(f"`{new}` already exists in the contract — nothing renamed (pick a free path)")
+        elif any(norm_path(e["path"]) == norm_path(old) for e in plan["endpoints"]):
+            ids = ",".join(e["id"] for e in plan["endpoints"] if norm_path(e["path"]) == norm_path(old))
+            ops["rename"].append([old, new, ids])
+            change.append(f"renamed `{old}` → `{new}` (breaking: keep the old path as an alias for 2h)")
+        else:
+            change.append(f"no endpoint `{old}` in the contract — nothing renamed")
     elif newpath:
         p = newpath.group(1).rstrip(".,")
-        eid = snake(p.replace("/api/", "").replace("{id}", "").replace("/", "_")) or "new_endpoint"
+        raw_id = p.replace("/api/", "").replace("{id}", "").replace("/", "_")
+        eid = endpoint_id(raw_id, key=p)
         meth = "POST" if re.search(r"\b(create|submit|send|upload|post|add)\b", desc, re.I) else "GET"
-        plan["endpoints"].append({"id": eid, "method": meth, "path": p, "owner": "backend", "consumers": ["frontend"],
-                                  "response": {"ok": "boolean"}})
-        change.append(f"new endpoint `{meth} {p}` → `{eid}()`")
+        norm = lambda x: "/" + str(x or "").strip("/")  # noqa: E731
+        same = next((e for e in plan["endpoints"] if e["id"] == eid), None)
+        if same and norm(same.get("path")) != norm(p):  # a different path whose name came out the same
+            eid = endpoint_id(raw_id, tag=True, key=p)  # hashed from the full path, so it's that path's own id
+        if eid in have:
+            change.append(f"`{eid}()` is already in the contract")
+        else:
+            ops["add_endpoints"].append({"id": eid, "method": meth, "path": p, "owner": api_role, "consumers": consumers,
+                                         "response": {"ok": "boolean"}})
+            change.append(f"new endpoint `{meth} {p}` → `{eid}()`")
     else:
         noun = next((w for w in words if w not in (ent, plural, "page", "screen", "button")), "extra")
         noun = noun.rstrip("s")
         field_like = re.search(r"\b(field|flag|status|tag|category|priority|rating|count|photo|image|deadline|date)\b", desc, re.I)
         if field_like and len(words) <= 4:
             fname = snake(noun if noun != "extra" else field_like.group(1))
-            plan["entity"]["fields"].append({"name": fname, "type": "string", "note": f"added: {desc[:60]}"})
+            ops["add_fields"].append({"name": fname, "type": "string", "note": f"added: {desc[:60]}"})
             change.append(f"new optional field `{E}.{fname}` (additive: old clients keep working)")
         else:
             sub = snake(noun) + "s"
-            for meth, suffix, eid in (("GET", "", f"list_{ent}_{sub}"), ("POST", "", f"create_{ent}_{noun}")):
-                plan["endpoints"].append({"id": eid, "method": meth, "path": f"/api/{plural}/{{id}}/{sub}", "owner": "backend",
-                                          "consumers": ["frontend"], "response": {"items": "object[]"} if meth == "GET" else {"id": "string"}})
+            for meth, eid in (("GET", endpoint_id(f"list_{ent}_{sub}")), ("POST", endpoint_id(f"create_{ent}_{noun}"))):
+                if eid not in have:
+                    ops["add_endpoints"].append({"id": eid, "method": meth, "path": f"/api/{plural}/{{id}}/{sub}",
+                                                 "owner": api_role, "consumers": consumers,
+                                                 "response": {"items": "object[]"} if meth == "GET" else {"id": "string"}})
             change.append(f"new sub-resource `/api/{plural}/{{id}}/{sub}` (list + create) — additive")
-    be, fe = owner_by_role(plan, "backend"), owner_by_role(plan, "frontend")
-    ml = owner_by_role(plan, "ml") if any(m["role"] == "ml" for m in plan["members"]) else None
-    actions.append((be, "implement the new contract piece (stub with a mock first, real later): " + "; ".join(change)))
-    actions.append((fe, "regenerate types from `.wren-team/contract.ts`, add the client function(s), build the UI"))
-    if ml and re.search(r"\b(predict|score|classif|detect|recommend|ai|model)\w*", desc, re.I):
-        actions.append((ml, "extend `predict()` output if needed — keep the signature, add fields only"))
+    owner = owner_by_role(plan, api_role)
+    actions.append((owner, "implement the new contract piece (stub with a mock first, real later): " + "; ".join(change)))
+    for role in ("frontend", "mobile"):  # only people who exist get tasks (no inbox for a role nobody has)
+        if has_role(plan, role):
+            actions.append((owner_by_role(plan, role), "regenerate types from `.wren-team/contract.ts`, add the client function(s), build the UI"))
+    if has_role(plan, "ml") and re.search(r"\b(predict|score|classif|detect|recommend|ai|model)\w*", desc, re.I):
+        actions.append((owner_by_role(plan, "ml"), "extend `predict()` output if needed — keep the signature, add fields only"))
+    if has_role(plan, "agents") and api_role != "agents" and re.search(r"\b(agent|job|prompt|step)\w*", desc, re.I):
+        actions.append((owner_by_role(plan, "agents"), f"use the new contract piece from the agents (read/write `{E}` only)"))
     pitch = next((m["name"] for m in plan["members"] if m["role"] == "pitch"), None)
     if pitch:
         actions.append((pitch, f"decide if this belongs in the demo script: {desc[:80]}"))
-    plan["version"] = plan.get("version", 1) + 1
-    done_ids = {t["id"] for ts in plan.get("tasks", {}).values() for t in ts if t["done"]}
-    plan["tasks"] = make_tasks(plan, STACKS.get(plan["stack"], STACKS["react-fastapi"]))
-    for ts in plan["tasks"].values():
-        for t in ts:
-            t["done"] = t["id"] in done_ids
-    for who, what in actions:  # the feature becomes a concrete task for each person who must act
-        if who in plan["tasks"]:
-            n = sum(1 for t in plan["tasks"][who] if t["id"].startswith("feat-")) + 1
-            plan["tasks"][who].append({"id": f"feat-{plan['version']}-{n}", "due": "next merge", "do": what, "done": False})
-    write_files(plan, r)
-    entry = {"t": time.strftime("%Y-%m-%d %H:%M"), "from": sender or os.environ.get("WREN_ME") or "someone",
-             "to": sorted({a for a, _ in actions}), "kind": f"contract v{plan['version']}",
-             "msg": f"**Feature:** {desc}\n**Contract change:** " + "; ".join(change), "actions": actions}
-    _feed_append(r, entry)
-    return {"change": change, "actions": actions, "version": plan["version"]}
-
-
-def sync(me: str, path=None, pull: bool = True) -> dict:
-    r = root(path)
-    if pull:
-        git("pull", "--rebase", "--autostash", cwd=r)
-    ib = r / TEAM_DIR / "inbox" / f"{snake(me)}.md"
-    seen_f = r / ".wren" / f"team-seen-{snake(me)}"
-    text = ib.read_text(encoding="utf-8") if ib.exists() else ""
-    seen = int(seen_f.read_text()) if seen_f.exists() else 0
-    new = text[seen:]
-    seen_f.parent.mkdir(parents=True, exist_ok=True)
-    seen_f.write_text(str(len(text)))
+    seen, uniq = set(), []
+    for who, what in actions:
+        if (who, what) not in seen:
+            seen.add((who, what))
+            uniq.append((who, what))
+    actions = uniq
+    sender = sender or os.environ.get("WREN_ME") or "someone"
+    ch = {"id": secrets.token_hex(2), "kind": "feature", "t": time.strftime("%Y-%m-%d %H:%M"), "from": sender,
+          "desc": desc, "ops": ops, "change": change, "actions": [list(a) for a in actions]}
+    cf = _write_change(r, ch)
     plan = load(r)
+    write_files(plan, r)
+    entry = {"t": ch["t"], "from": sender, "to": sorted({a for a, _ in actions}), "kind": f"contract v{plan['version']}",
+             "msg": f"**Feature:** {desc}\n**Contract change:** " + "; ".join(change), "actions": actions}
+    ff = _feed_append(r, entry)
+    return {"change": change, "actions": actions, "version": plan["version"], "files": [cf, ff]}
+
+
+def assign(who: str, what: str, sender: str | None = None, due: str = "", path=None) -> dict:
+    """The lead (or anyone) hands a teammate a piece of work. It shows up in their task list, board and prompt."""
+    r = root(path)
+    plan = load(r)
+    if not plan:
+        raise ValueError("no team plan — run `wren team init` first")
+    m = member(plan, who) or (member(plan, owner_by_role(plan, who)) if who in ROLES else None)
+    if not m:
+        raise ValueError(f"no teammate called {who!r}. Team: {', '.join(x['name'] for x in plan['members'])}")
+    due = (due or "next merge").strip()
+    if due != "next merge" and (not re.fullmatch(r"by \d+(?:\.\d+)?h", due) or due_hours(due) is None):
+        raise ValueError(f"due must look like 'by 30h' (at most {MAX_DUE_HOURS}h) or 'next merge', not {due!r}")
+    sender = sender or os.environ.get("WREN_ME") or "lead"
+    cid = secrets.token_hex(2)
+    ch = {"id": cid, "kind": "assign", "t": time.strftime("%Y-%m-%d %H:%M"), "from": sender, "desc": what,
+          "task_id": f"asg-{cid}", "due": due or "next merge", "actions": [[m["name"], what]]}
+    cf = _write_change(r, ch)
+    write_files(load(r), r)
+    ff = _feed_append(r, {"t": ch["t"], "from": sender, "to": [m["name"]], "kind": "assigned",
+                          "msg": f"**New task `asg-{cid}`:** {what}"})
+    return {"task_id": f"asg-{cid}", "to": m["name"], "files": [cf, ff]}
+
+
+def _seen_file(r: Path, me: str) -> Path:
+    return private_dir(r) / f"team-seen-{snake(me)}.json"
+
+
+def ensure_merge_driver(r: Path) -> bool:
+    """Generated files (contract, TEAM.md, task lists) are marked merge=wren-generated; this tells git what that is."""
+    if not (r / ".git").exists():
+        return False
+    git("config", f"merge.{MERGE_DRIVER}.name", "Wren regenerates this file after the merge", cwd=r)
+    git("config", f"merge.{MERGE_DRIVER}.driver", "true", cwd=r)
+    return True
+
+
+GENERATED_FILES = re.compile(r"^(TEAM\.md|\.github/CODEOWNERS|\.wren-team/(contract\.ts|contract\.py|openapi\.yaml|"
+                             r"\.gitattributes|mocks/[^/]+|tasks/[^/]+))$")
+
+
+def pick_me(*choices) -> str:
+    """First identity that is set; a configured name such as 0 counts (only None and '' mean unset)."""
+    for c in choices:
+        if c is not None and str(c).strip() != "":
+            return str(c).strip()
+    return ""
+
+
+def _parking(r: Path) -> Path:
+    return private_dir(r) / "team-parked"   # git-ignored, on disk: survives a killed sync
+
+
+def _park_untracked(r: Path) -> list[str] | None:
+    """Team files you published to main but haven't committed here would make `git pull` refuse to run
+    ("untracked working tree files would be overwritten"). Move them aside on disk; put them back after the pull.
+    If an earlier sync was killed mid-pull, its parked files are put back first, so nothing is ever lost."""
+    if _unpark(r, None):
+        return None  # an earlier parked copy couldn't be restored: parking again could overwrite it
+    out = git("ls-files", "--others", "--exclude-standard", "--", *(f"{TEAM_DIR}/{s}" for s in COORD), cwd=r)
+    if any((_parking(r) / rel).exists() for rel in out.splitlines()):
+        return None  # never overwrite a parked copy
+    parked = []
+    for rel in out.splitlines():
+        f, dst = r / rel, _parking(r) / rel
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(f, dst)
+            parked.append(rel)
+        except OSError:
+            continue
+    return parked
+
+
+def _set_aside(r: Path, rel: str, data: bytes) -> Path:
+    """Keep a copy that lost a restore conflict where nothing will overwrite it, and say where."""
+    stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{secrets.token_hex(3)}"
+    dst = private_dir(r) / "team-kept" / f"{rel}.{stamp}"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(data)
+    print(f"wren: kept a second copy of {rel} at {dst} — compare it with the checkout copy", file=sys.stderr)
+    return dst
+
+
+def _unpark(r: Path, parked: list[str] | None) -> list[str]:
+    """Move parked files back. parked=None recovers whatever an earlier, killed sync left in the parking area.
+    When the checkout has a different copy again, nothing is lost: a status file keeps the newer copy in place,
+    other team files keep yours after this run's own pull (the checkout keeps its copy when recovering), and the
+    other copy is set aside under .wren/team-kept/ where no later sync touches it. Returns what is still parked."""
+    base = _parking(r)
+    recover = parked is None
+    if recover:
+        parked = [f.relative_to(base).as_posix() for f in base.rglob("*") if f.is_file()] if base.exists() else []
+    left = []
+    for rel in parked:
+        src, f = base / rel, r / rel
+        if not src.exists():
+            continue
+        try:
+            if f.exists():
+                mine, here = src.read_bytes(), f.read_bytes()
+                if mine != here:
+                    if rel.startswith(f"{TEAM_DIR}/status/"):
+                        try:
+                            o_here, o_mine = _order(json.loads(here)), _order(json.loads(mine))
+                            keep_here = o_here > o_mine or (recover and o_here == o_mine)
+                        except (ValueError, UnicodeDecodeError, AttributeError):
+                            keep_here = recover
+                    else:
+                        keep_here = recover
+                    _set_aside(r, rel, mine if keep_here else here)
+                    if keep_here:
+                        src.unlink()
+                        continue
+                else:
+                    src.unlink()
+                    continue
+            f.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(src, f)
+        except OSError:
+            left.append(rel)  # stays parked; the next sync tries again
+    return left
+
+
+def _staged(r: Path) -> dict[str, tuple]:
+    """path → (staged index entry or None if staged as deleted, the path's blob at HEAD)."""
+    def raw(*a, ok=(0,)) -> str:
+        p = subprocess.run(["git", *a], cwd=r, capture_output=True, text=True, encoding="utf-8",
+                           errors="surrogateescape", timeout=20)
+        if p.returncode not in ok:  # a failed lookup must never read as "staged as deleted"
+            raise OSError(f"git {a[0]} failed: {p.stderr.strip()[:200]}")
+        return p.stdout
+
+    out = {}
+    for rel in [x for x in raw("diff", "--cached", "--name-only", "-z").split("\0") if x]:
+        entry = raw("ls-files", "-s", "-z", "--", f":(literal){rel}").rstrip("\0").split(maxsplit=3)
+        out[rel] = ((entry[0], entry[1]) if len(entry) == 4 else None,
+                    raw("rev-parse", "-q", "--verify", f"HEAD:{rel}", ok=(0, 1)).strip())  # 1: not in HEAD
+    return out
+
+
+def _restage(r: Path, staged: dict[str, tuple]) -> bool:
+    """Put staged work back in the index after a pull, for files the pull didn't change. False if any couldn't be."""
+    ok = True
+    for rel, (entry, head_blob) in staged.items():
+        now = subprocess.run(["git", "rev-parse", "-q", "--verify", f"HEAD:{rel}"], cwd=r, capture_output=True, text=True,
+                             encoding="utf-8", errors="surrogateescape", timeout=20).stdout.strip()
+        if now != head_blob:
+            ok = False  # the team changed this file too: restaging the old copy would undo their edit
+            continue
+        if entry is None:
+            git("rm", "-q", "--cached", "--ignore-unmatch", "--", f":(literal){rel}", cwd=r)
+        else:
+            try:
+                ok &= subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"{entry[0]},{entry[1]},{rel}"], cwd=r,
+                                     capture_output=True, timeout=20).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+    return ok
+
+
+def _pull(r: Path) -> str:
+    """Pull with rebase. Returns '' or a plain-language problem; never leaves the repo silently mid-rebase."""
+    if not git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}", cwd=r):
+        return ""  # a branch with no upstream: nothing to pull; main's team files still arrive via the snapshot
+    parked = _park_untracked(r)
+    if parked is None:
+        return (f"nothing was pulled — files an earlier sync parked under {_parking(r)} couldn't be restored. Free up "
+                "disk space or fix permissions under .wren/, then sync again")
+    try:
+        try:
+            staged = _staged(r)
+        except (OSError, subprocess.SubprocessError) as e:
+            return f"nothing was pulled — couldn't read your staged changes first ({e})"
+        try:
+            p = subprocess.run(["git", "pull", "--rebase", "--autostash"], cwd=r, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as e:
+            return f"git pull failed: {e}"
+        conflicted = git("diff", "--name-only", "--diff-filter=U", cwd=r).splitlines()
+        if p.returncode == 0:
+            if staged and not conflicted and not _restage(r, staged):  # autostash unstages modified files
+                return "pulled; some staged edits are kept but now unstaged — `git add` them again before committing."
+            if conflicted:  # the pull worked but re-applying your uncommitted edits (autostash) clashed
+                return ("pulled, but your uncommitted edits clash with the team's in: " + ", ".join(conflicted) +
+                        ". Fix those files, then `git add` them (your edits are also kept in `git stash list`).")
+            return ""
+        if conflicted and all(GENERATED_FILES.match(f) for f in conflicted):  # only generated views: rebuilt after
+            for f in conflicted:
+                git("checkout", "--theirs", "--", f, cwd=r)
+                git("add", "--", f, cwd=r)
+            try:
+                c = subprocess.run(["git", "-c", "core.editor=true", "rebase", "--continue"], cwd=r, capture_output=True,
+                                   text=True, timeout=60)
+                left = git("diff", "--name-only", "--diff-filter=U", cwd=r).splitlines()
+                if c.returncode == 0 and left:  # rebase done, but re-applying your uncommitted edits clashed
+                    return ("pulled, but your uncommitted edits clash with the team's in: " + ", ".join(left) +
+                            ". Fix those files, then `git add` them (your edits are also kept in `git stash list`).")
+                if c.returncode == 0:
+                    if staged and not _restage(r, staged):
+                        return "pulled; some staged edits are kept but now unstaged — `git add` them again before committing."
+                    return ""
+                conflicted = git("diff", "--name-only", "--diff-filter=U", cwd=r).splitlines()  # a later commit's
+                if not conflicted:
+                    return ("git rebase --continue stopped: " + (c.stderr.strip().splitlines() or ["unknown error"])[-1] +
+                            ". Check `git status`: finish with `git rebase --continue` or undo with `git rebase --abort`.")
+            except (OSError, subprocess.SubprocessError):
+                return ("git rebase --continue didn't finish. Check `git status`: finish with `git rebase --continue` "
+                        "or undo with `git rebase --abort`, then run `wren team sync` again.")
+        if conflicted:
+            return ("git pull stopped on a conflict in: " + ", ".join(conflicted) +
+                    ". Fix those files (or `git rebase --abort`), then run `wren team sync` again.")
+        return "git pull failed: " + (p.stderr.strip().splitlines() or ["unknown error"])[-1]
+    finally:
+        _unpark(r, parked)
+
+
+def refresh_snapshot(r: Path, ref: str = "origin/main") -> bool:
+    """Copy main's published team files (changes, status, feed) into .wren/team-main/ without touching the checkout."""
+    sha = git("rev-parse", "--verify", "-q", ref + "^{commit}", cwd=r)
+    if not sha:
+        return False
+    try:
+        ls = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", sha, "--", *(f"{TEAM_DIR}/{s}" for s in COORD)],
+                            cwd=r, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if ls.returncode != 0:
+        return False  # keep the last complete copy
+    names = [x for x in ls.stdout.split("\0") if x]
+    snap = snapshot_dir(r)
+    tmp = snap.with_name("team-main.new")
+    if tmp.exists():
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
+    for rel in names:
+        if ".." in Path(rel).parts:
+            continue
+        data = blob_at(r, sha, rel)
+        if data is None:
+            import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
+            return False  # an unreadable file: keep the last complete copy rather than one with holes
+        f = tmp / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(data)
+    import shutil
+    tmp.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(snap, ignore_errors=True)
+    tmp.rename(snap)
+    return True
+
+
+def blob_at(r: Path, sha: str, rel: str) -> bytes | None:
+    """A file's bytes at a commit; None if it can't be read (b'' never stands in for a failure)."""
+    try:
+        p = subprocess.run(["git", "show", f"{sha}:{rel}"], cwd=r, capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+def status_at(r: Path, sha: str, name: str, plan_id: str = "") -> dict | None:
+    """A teammate's status exactly as in commit sha (no checkout, no cache). {} if they have none; None if unreadable."""
+    rel = f"{TEAM_DIR}/status/{snake(name)}.json"
+    try:
+        ls = subprocess.run(["git", "ls-tree", "--name-only", sha, "--", rel], cwd=r, capture_output=True, text=True,
+                            timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if ls.returncode != 0:
+        return None  # couldn't read the commit: unknown, never "no claims"
+    if not ls.stdout.strip():
+        return {"claims": [], "done": []}
+    data = blob_at(r, sha, rel)
+    if data is None:
+        return None
+    try:
+        d = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return {"claims": [], "done": []}
+    if not isinstance(d, dict) or (plan_id and d.get("plan", "") != plan_id):
+        return {"claims": [], "done": []}
+    return {"claims": [c for c in _list(d.get("claims")) if isinstance(c, dict) and isinstance(c.get("what"), str)
+                       and isinstance(c.get("task", ""), str) and isinstance(c.get("owner", ""), str)
+                       and isinstance(c.get("t", ""), str)],
+            "done": [x for x in _list(d.get("done")) if isinstance(x, str)], "rev": _order(d)[0]}
+
+
+def sync(me: str, path=None, pull: bool = True, branch: str = "main", mark_seen: bool = True) -> dict:
+    r = root(path)
+    ensure_merge_driver(r)
+    _unpark(r, None)  # files a killed sync left parked come back first, whatever kind of sync this is
+    problem = ""
+    if pull and (r / ".git").exists() and git("remote", cwd=r):
+        problem = _pull(r)
+        try:
+            f = subprocess.run(["git", "fetch", "-q", "origin", branch], cwd=r, capture_output=True, text=True, timeout=60)
+            fetched = f.returncode == 0 or "couldn't find remote ref" in f.stderr  # no main yet: nothing to miss
+        except (OSError, subprocess.SubprocessError):
+            fetched = False
+        if fetched and git("rev-parse", "-q", "--verify", f"origin/{branch}", cwd=r):
+            fetched = refresh_snapshot(r, f"origin/{branch}")
+        if not fetched:  # claims and messages on main, even from a branch
+            problem = problem or (f"couldn't fetch origin/{branch}, so teammates' latest claims and messages may be "
+                                  "missing — check your connection and run `wren team sync` again")
+        if problem and git("diff", "--name-only", "--diff-filter=U", cwd=r):
+            return {"new": "", "open_tasks": [], "problem": problem}  # plan.json may hold conflict markers
+    plan = load(r)
+    mm = member(plan or {}, me)
+    me = mm["name"] if mm else me
+    if plan and not problem:
+        write_files(plan, r)  # regenerate contract / TEAM.md / task lists from the source files
+    sf = _seen_file(r, me)
+    seen = _read_obj(sf) if sf.exists() else None
+    if seen is None:
+        seen = {}
+        old = private_dir(r) / f"team-seen-{snake(me)}"  # cursor written by older Wren versions
+        if old.exists() and old.read_text(encoding="utf-8").strip().isdigit():
+            seen["inbox_offset"] = int(old.read_text(encoding="utf-8").strip())
+    seen_files = set(_list(seen.get("files")))
+    new_parts = []
+    ib = r / TEAM_DIR / "inbox" / f"{snake(me)}.md"  # inbox from older Wren versions
+    if ib.exists():
+        text = ib.read_text(encoding="utf-8")
+        new_parts.append(text[int(seen.get("inbox_offset", 0) or 0):].strip())
+        seen["inbox_offset"] = len(text)
+    for fname, to, text in feed_entries(r):
+        if fname not in seen_files and (me in to or "team" in to):
+            new_parts.append(text.strip())
+        seen_files.add(fname)
+    seen["files"] = sorted(seen_files)
+    if mark_seen:  # a refresh done only to check claims must not swallow messages you haven't read
+        write_atomic(sf, json.dumps(seen))
     mine = [t for t in (plan or {}).get("tasks", {}).get(me, []) if not t["done"]]
-    return {"new": new.strip(), "open_tasks": mine}
+    return {"new": "\n\n".join(x for x in new_parts if x).strip(), "open_tasks": mine, "problem": problem}
+
+
+def join(me: str, agent: str = "", path=None) -> str:
+    """Run once after cloning: records who you are and which AI agent you use, sets up git so team files merge cleanly."""
+    r = root(path)
+    plan = load(r)
+    if not plan:
+        raise ValueError("no team plan here — pull the repo first (the lead runs `wren team init`)")
+    m = member(plan, me)
+    if not m:
+        raise ValueError(f"{me!r} is not in the team plan. Team: {', '.join(x['name'] for x in plan['members'])}")
+    update_status(r, m["name"], lambda st: st.update(agent=agent) if agent else None)
+    ensure_merge_driver(r)
+    install_hook(r)
+    write_files(load(r), r)
+    return m["name"]
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2 and w not in STOP}
+
+
+def _same_work(a: str, b: str) -> float:
+    wa, wb = _words(a), _words(b)
+    jac = len(wa & wb) / len(wa | wb) if wa and wb else 0
+    return max(jac, SequenceMatcher(None, a.lower(), b.lower()).ratio() * 0.9)
+
+
+def _task(plan: dict, tid: str, prefer: str = "") -> tuple[str, dict] | None:
+    """Find a task id, looking in `prefer`'s own list first (two people with the same role both have ag-1)."""
+    order = sorted(plan.get("tasks", {}).items(), key=lambda kv: kv[0] != prefer)
+    for who, ts in order:
+        for t in ts:
+            if t["id"] == tid:
+                return who, t
+    return None
+
+
+def _age(ts: str) -> float:
+    try:
+        return (time.time() - time.mktime(time.strptime(ts, "%Y-%m-%dT%H:%M:%S"))) / 3600
+    except (ValueError, OverflowError):
+        return 0.0
+
+
+def claim_conflicts(plan: dict, me: str, tid: str, text: str, owner: str = "") -> list[str]:
+    out = []
+    for other, st in plan["status"].items():
+        if other == me:
+            continue
+        for c in st["claims"]:
+            if tid and c.get("task") == tid and c.get("owner", owner) == owner:
+                out.append(f"{other} claimed `{tid}` {_age(c.get('t', '')):.1f}h ago")
+            elif not (tid and c.get("task")) and _same_work(text, c.get("what", "")) >= 0.55:
+                # two planned tasks on different lists are different work by design; free-text claims get compared
+                out.append(f"{other} is already on similar work {_age(c.get('t', '')):.1f}h ago: \"{c.get('what', '')[:90]}\"")
+    return out
+
+
+def claim(me: str, what: str, path=None, force: bool = False) -> dict:
+    """'I'm starting this.' Blocks if a teammate already claimed the same task or work that reads the same."""
+    r = root(path)
+    plan = load(r)
+    if not plan:
+        raise ValueError("no team plan — run `wren team init` first")
+    m = member(plan, me)
+    if not m:
+        raise ValueError(f"who are you? {me!r} is not in the team plan")
+    me = m["name"]
+    found = _task(plan, what.strip(), prefer=me)
+    tid, text, owner = (found[1]["id"], found[1]["do"], found[0]) if found else ("", what.strip(), "")
+    conflicts = []
+    if found and owner != me:
+        conflicts.append(f"`{tid}` is on {owner}'s list — ask them or the lead (`wren team assign`) before taking it")
+    if found and found[1]["done"]:
+        conflicts.append(f"`{tid}` is already marked done")
+    conflicts += claim_conflicts(plan, me, tid, text, owner)
+    if conflicts and not force:
+        return {"ok": False, "conflicts": conflicts}
+    def add(st):
+        st["claims"] = [c for c in st["claims"] if not (tid and c.get("task") == tid and c.get("owner", owner) == owner)]
+        st["claims"].append({"task": tid, "owner": owner, "what": text, "t": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    update_status(r, me, add)
+    return {"ok": True, "conflicts": conflicts, "task": tid, "owner": owner, "what": text, "me": me}
+
+
+def _claim_key(c: dict) -> tuple:
+    return (c.get("task", ""), c.get("owner", ""), c.get("what", ""))
+
+
+def _claim_check(r: Path, parent: str, payload: dict, ours: tuple | None = None, force: bool = False) -> str:
+    """Every claim a status file would newly put on main (not already there at `parent`) must not overlap a teammate's
+    claim on that same commit. Runs for every status publication, whichever command publishes it. `ours` with
+    force=True skips only that one claim; an overlap on `ours` comes back as 'CONFLICT: …' so the caller can roll it back."""
+    plan = None
+    for rel, data in payload.items():
+        if not rel.startswith(f"{TEAM_DIR}/status/"):
+            continue
+        try:
+            sent = json.loads(data.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue  # not readable: nothing that could overlap
+        claims = [c for c in _list(sent.get("claims") if isinstance(sent, dict) else None) if isinstance(c, dict)]
+        if not claims:
+            continue
+        plan = plan or load(r)
+        if not plan:
+            return ""
+        pid = plan.get("plan_id", "")
+        handle = rel.rsplit("/", 1)[-1][:-len(".json")]
+        name = next((m["name"] for m in plan["members"] if m.get("handle") == handle or snake(m["name"]) == handle), handle)
+        for other in plan["status"]:  # teammates' claims exactly as on the commit this one lands on
+            if other != name:
+                st = status_at(r, parent, other, pid)
+                if st is None:
+                    return f"couldn't read {other}'s claims on main, so nothing was shared — try again"
+                plan["status"][other] = st
+        on_main = {_claim_key(x) for x in (status_at(r, parent, name, pid) or {}).get("claims", [])}
+        for c in claims:
+            k = _claim_key(c)
+            if k in on_main or (force and k == ours):
+                continue  # already shared (checked then), or this claim was forced on purpose
+            hit = claim_conflicts(plan, name, c.get("task", ""), c.get("what", ""), c.get("owner", ""))
+            if hit and k == ours:
+                return "CONFLICT: " + "; ".join(hit)
+            if hit:
+                return (f"{name}'s status holds an unshared claim ({c.get('task') or c.get('what', '')[:50]}) that a "
+                        "teammate has on main now. Nothing was shared: release it (`wren team release`) and retry")
+    return ""
+
+
+def claim_and_share(me: str, what: str, path=None, force: bool = False, push: bool = True) -> dict:
+    """claim() + make it visible: refresh first, then publish to main, re-checking against the exact commit the
+    claim lands on, so two people who claim the same work in the same minute can't both win."""
+    r = root(path)
+    if push:
+        s = sync(me, r, mark_seen=False)
+        if s["problem"]:
+            return {"ok": False, "conflicts": [], "shared": False,
+                    "problem": "couldn't get the team's latest claims, so nothing was claimed: " + s["problem"]}
+    res = claim(me, what, r, force)
+    res.setdefault("problem", "")
+    res["shared"] = False
+    if not res["ok"] or not push:
+        return res
+    name = res["me"]
+    problem = publish([status_path(r, name)], f"{name} started {res['task'] or res['what'][:50]}", r,
+                      claim=(res["task"], res["owner"], res["what"]), force=force)
+    if problem.startswith("CONFLICT: "):  # a teammate got there first: take our claim back
+        update_status(r, name, lambda st: st.update(claims=[c for c in st["claims"] if not (
+            c.get("task") == res["task"] and c.get("what") == res["what"])]))
+        res.update(ok=False, conflicts=problem[len("CONFLICT: "):].split("; "))
+        problem = ""
+    res["problem"], res["shared"] = problem, res["ok"] and not problem
+    return res
+
+
+def release(me: str, what: str = "", path=None) -> int:
+    r = root(path)
+    plan = load(r) or {}
+    m = member(plan, me)
+    me = m["name"] if m else me
+    def drop(st):
+        keep = [c for c in st["claims"] if what and c.get("task") != what and what.lower() not in c.get("what", "").lower()]
+        n = len(st["claims"]) - len(keep)
+        st["claims"] = keep
+        return n
+    return update_status(r, me, drop)
+
+
+def board(path=None, stale_hours: float = 6) -> str:
+    """Who is doing what right now, what nobody has picked up, and the must-haves — the lead's one screen."""
+    r = root(path)
+    plan = load(r)
+    if not plan:
+        return "No team plan yet. Run `wren team init`."
+    out = [f"# Team board — {plan['idea'][:70]}", f"_contract v{plan['version']} · {time.strftime('%a %d %b %H:%M')}_", "",
+           "| Who | Role | Agent | Doing now | Next | Done |", "|---|---|---|---|---|---|"]
+    claimed = {(c.get("owner") or who, c.get("task")) for who, st in plan["status"].items() for c in st["claims"] if c.get("task")}
+    for m in plan["members"]:
+        st = plan["status"][m["name"]]
+        ts = plan["tasks"].get(m["name"], [])
+        doing = []
+        for c in st["claims"]:
+            age = _age(c.get("t", ""))
+            doing.append(f"{c.get('task') or ''} {c['what'][:50]} ({age:.1f}h{' ⚠ stale' if age > stale_hours else ''})".strip())
+        nxt = next((t for t in ts if not t["done"] and (m["name"], t["id"]) not in claimed), None)
+        out.append(f"| {m['name']} | {m['role']} | {st['agent'] or '—'} | {'<br>'.join(doing) or '— idle'} | "
+                   f"{(nxt['id'] + ' ' + nxt['do'][:50]) if nxt else '—'} | {sum(t['done'] for t in ts)}/{len(ts)} |")
+    if plan.get("must"):
+        out += ["", "## Must-haves to qualify"]
+        for mu in plan["must"]:
+            t = _task(plan, mu["id"])
+            state = "✅ done" if t and t[1]["done"] else "🔧 in progress" if (mu["owner"], mu["id"]) in claimed else "⬜ not started"
+            out.append(f"- {state} — **{mu['what']}** ({mu['owner']})")
+    late = []
+    hours_in = _age(plan.get("created", ""))
+    for who, ts in plan["tasks"].items():
+        for t in ts:
+            dh = due_hours(t["due"])
+            if not t["done"] and (who, t["id"]) not in claimed and dh is not None and dh < hours_in:
+                late.append(f"- `{t['id']}` {who}: {t['do'][:80]} (was due {t['due']})")
+    if late:
+        out += ["", "## Overdue and nobody on it"] + late[:10]
+    feed = feed_entries(r)[-5:]
+    if feed:
+        out += ["", "## Latest messages"] + [f"- {t.splitlines()[0].lstrip('# ')}" for _, _, t in feed]
+    return "\n".join(out) + "\n"
+
+
+def prompt(me: str, task_id: str = "", path=None) -> str:
+    """A ready-to-paste prompt for this teammate's own AI agent: their task, their folders, the contract, and what
+    teammates are doing right now so the agent doesn't duplicate it or edit their files."""
+    r = root(path)
+    plan = load(r)
+    if not plan:
+        return "No team plan in this repo."
+    m = member(plan, me)
+    if not m:
+        return f"{me!r} is not in the team plan ({', '.join(x['name'] for x in plan['members'])})."
+    me = m["name"]
+    mod = next((x for x in plan["modules"] if x["owner"] == me), {"paths": [], "name": m["role"]})
+    st = plan["status"][me]
+    mine = plan["tasks"].get(me, [])
+    claimed = [c.get("task") for c in st["claims"] if c.get("owner", me) == me]
+    t = next((x for x in mine if x["id"] == task_id), None) if task_id else \
+        next((x for x in mine if x["id"] in claimed and not x["done"]), None) or next((x for x in mine if not x["done"]), None)
+    if not t:
+        return f"{me} has no open tasks. Ask the lead: `wren team board`."
+    others = [f"- {o}: {c.get('task') or ''} {c['what'][:100]}".rstrip() for o, s in plan["status"].items() if o != me
+              for c in s["claims"]]
+    owned_by_others = [f"{x['owner']}: {', '.join(x['paths'])}" for x in plan["modules"] if x["owner"] != me]
+    musts = [mu["what"] for mu in plan.get("must", []) if mu["owner"] == me]
+    clock = due_clock(plan, t["due"])
+    guide = "CLAUDE.md" if "claude" in st["agent"].lower() else "AGENTS.md"
+    lines = [f"You are the coding agent for {me} ({m['role']}) on a team project: {plan['idea']}",
+             f"Read `TEAM.md`, `{guide}` and `.wren-team/contract.py` (or `.ts`) before writing code.", "",
+             f"## Task {t['id']} (due {t['due']}{' · ' + clock if clock else ''})", t["do"], "",
+             "## You may edit only", *(f"- `{p}`" for p in mod["paths"]),
+             "- your own status file `.wren-team/status/" + snake(me) + ".json` (via wren commands)", "",
+             "## Don't edit (other owners)", *(f"- {x}" for x in owned_by_others), "",
+             f"## Shared contract (v{plan['version']}) — use these exact names, never change them yourself",
+             f"- {plan['entity']['name']}: " + ", ".join(f"{f['name']}:{f['type']}" for f in plan["entity"]["fields"]),
+             *(f"- {e['method']} {e['path']} → {e['id']}() [owner {e['owner']}]" for e in plan["endpoints"]),
+             "- Conventions: " + "; ".join(f"{k}={v}" for k, v in list(plan["conventions"].items())[:8]), ""]
+    if others:
+        lines += ["## Teammates are working on these right now — don't do them again", *others, ""]
+    if musts:
+        lines += ["## Hackathon must-haves you own (don't break them)", *(f"- {x}" for x in musts), ""]
+    lines += ["## Rules",
+              "- Smallest change that finishes the task; follow existing patterns; no new paid services.",
+              "- Need a change in someone else's folder or the contract? Run `wren team feature \"<what you need>\"` "
+              "(or the team_feature MCP tool) instead of editing it.",
+              "- Never commit secrets; new env vars go in `.env.example`.", "",
+              "## When you finish",
+              "1. `wren team check` — fix every 🔴 item in your folders.",
+              f"2. `wren team done {t['id']} --me {me}` and commit `.wren-team/status/` together with your code.",
+              "3. Reply with: what changed (files), how to verify (commands), anything a teammate must know.", ""]
+    news = recent_feed(r, 800).strip()
+    if news:
+        lines += ["## Latest team news", news]
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def context(me: str | None = None, path=None) -> str:
@@ -771,6 +1941,8 @@ def context(me: str | None = None, path=None) -> str:
     if not plan:
         return "No team plan in this repo."
     me = me or os.environ.get("WREN_ME") or ""
+    mm = member(plan, me)
+    me = mm["name"] if mm else me
     mod = next((m for m in plan["modules"] if m["owner"] == me), None)
     parts = [f"Team project: {plan['idea']} (contract v{plan.get('version', 1)}, stack {plan['stack']})",
              "Conventions: " + "; ".join(f"{k}={v}" for k, v in plan["conventions"].items()),
@@ -782,21 +1954,35 @@ def context(me: str | None = None, path=None) -> str:
         tasks = [t for t in plan["tasks"].get(me, []) if not t["done"]]
         if tasks:
             parts.append("Your next tasks: " + " | ".join(f"{t['id']} {t['due']}: {t['do']}" for t in tasks[:3]))
-    feed = r / TEAM_DIR / "feed.md"
-    if feed.exists():
-        parts.append("Recent team feed:\n" + feed.read_text(encoding="utf-8")[-1500:])
+    busy = [f"{o}: {c.get('task') or ''} {c['what'][:80]}" for o, s in plan["status"].items() if o != me for c in s["claims"]]
+    if busy:
+        parts.append("Teammates are working on (don't duplicate): " + " | ".join(busy))
+    feed = recent_feed(r)
+    if feed.strip():
+        parts.append("Recent team feed:\n" + feed)
     return "\n".join(parts)
 
 
 def done(me: str, task_id: str, path=None) -> bool:
+    """Marks your task done in YOUR status file only, and re-renders only your task list — no shared file is touched."""
     r = root(path)
     plan = load(r)
-    for t in (plan or {}).get("tasks", {}).get(me, []):
-        if t["id"] == task_id:
-            t["done"] = True
-            write_files(plan, r)
-            return True
-    return False
+    m = member(plan or {}, me)
+    if not plan or not m:
+        return False
+    me = m["name"]
+    if not any(t["id"] == task_id for t in plan["tasks"].get(me, [])):
+        return False
+    def finish(st):
+        if task_id not in st["done"]:
+            st["done"].append(task_id)
+        st["claims"] = [c for c in st["claims"] if c.get("task") != task_id]
+    update_status(r, me, finish)
+    plan = load(r)
+    p = r / TEAM_DIR / "tasks" / f"{m['handle']}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(render_tasks(plan, me), encoding="utf-8")
+    return True
 
 
 def install_hook(path=None) -> Path | None:
@@ -804,9 +1990,147 @@ def install_hook(path=None) -> Path | None:
     hooks = r / ".git" / "hooks"
     if not hooks.exists():
         return None
+    ensure_merge_driver(r)
     h = hooks / "pre-push"
+    # never block a push just because wren isn't installed (e.g. the box running the agents overnight)
     h.write_text("#!/bin/sh\n# installed by wren team hook — blocks pushes that would break the team build\n"
+                 "[ -n \"$WREN_SKIP_HOOK\" ] && exit 0\n"
+                 "command -v wren >/dev/null 2>&1 || { echo 'wren not installed here; skipping team check'; exit 0; }\n"
                  "wren team check --strict || { echo 'wren: fix the 🔴 items above (or push with --no-verify)'; exit 1; }\n",
                  encoding="utf-8")
     h.chmod(0o755)
     return h
+
+
+def _publish_guard(r: Path, parent: str, payload: dict[str, bytes]) -> str:
+    """Refuse to publish onto a commit whose plan was replaced, or over a newer copy of your own status."""
+    local_pid = (load(r, raw=True) or {}).get("plan_id", "")
+    remote_plan = blob_at(r, parent, f"{TEAM_DIR}/plan.json")
+    if remote_plan is not None and local_pid:
+        try:
+            remote_pid = json.loads(remote_plan.decode("utf-8")).get("plan_id", "")
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            remote_pid = ""
+        if remote_pid and remote_pid != local_pid:
+            return ("main has a newer team plan (someone ran `wren team init` again). Nothing was shared: pull main "
+                    "(or merge it into your branch), then redo this against the new plan")
+    pid = local_pid
+    if remote_plan is not None:
+        try:
+            pid = json.loads(remote_plan.decode("utf-8")).get("plan_id", "") or local_pid
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            pass
+    if pid:  # every plan-scoped record must belong to the plan teammates read, or they silently ignore it
+        for rel, data in payload.items():
+            if not (rel.startswith(f"{TEAM_DIR}/status/") or rel.startswith(f"{TEAM_DIR}/changes/")):
+                continue
+            try:
+                rec_pid = json.loads(data.decode("utf-8")).get("plan", "")
+            except (ValueError, UnicodeDecodeError, AttributeError):
+                rec_pid = None
+            if rec_pid != pid:
+                return (f"{rel.rsplit('/', 1)[-1]} belongs to an earlier team plan, so teammates on the current plan "
+                        "would ignore it. Nothing was shared: run `wren team sync`, then redo this step")
+    for rel, mine in payload.items():
+        if not rel.startswith(f"{TEAM_DIR}/status/"):
+            continue
+        theirs = blob_at(r, parent, rel)
+        if theirs is None:
+            continue  # not on main yet
+        if theirs == mine:
+            continue
+        try:
+            t_rev, m_rev = _order(json.loads(theirs.decode("utf-8")))[0], _order(json.loads(mine.decode("utf-8")))[0]
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            continue
+        if t_rev >= m_rev:
+            return (f"your status on main ({rel.rsplit('/', 1)[-1]}) is newer than this machine's copy — you changed it "
+                    "from another machine. Nothing was shared: run `wren team sync`, then redo this step")
+    return ""
+
+
+def publish(paths: list[Path], msg: str, path=None, branch: str = "main", check=None, claim: tuple | None = None,
+            force: bool = False) -> str:
+    """Put coordination files (your status, a feed message, a change request) straight onto origin/<branch> as one
+    tiny commit, whatever branch you're on. They are files only you write, so this never conflicts, and teammates see
+    your claim on their next sync instead of when your feature branch merges hours later.
+
+    The files are read once: `check(parent_sha, payload)` sees exactly the bytes ({path: bytes}) that get committed, against
+    main's team files at the exact commit this one goes on top of (re-run if the push loses a race), so a concurrent edit
+    can't slip unchecked content in. A non-empty answer stops the publish and is returned. Returns '' or a problem."""
+    import shutil
+    import tempfile
+    r = root(path)
+    if not (r / ".git").exists() or not git("remote", cwd=r):
+        return "no git remote — commit and push .wren-team/ yourself"
+    missing = [Path(p).name for p in paths if not Path(p).exists()]
+    if missing or not paths:
+        return f"nothing was shared: {', '.join(missing) or 'no files'} not found"
+    rels = [Path(p).resolve().relative_to(r.resolve()).as_posix() for p in paths]
+    try:
+        payload = {rel: (r / rel).read_bytes() for rel in rels}
+    except OSError as e:
+        return f"nothing was shared: couldn't read {e.filename or 'a team file'}"
+    tmpd = tempfile.mkdtemp(prefix="team-publish-", dir=private_dir(r))  # own index per run: works in worktrees and in parallel
+    env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmpd, "index")}
+
+    def run(*a, use_index=False):
+        try:
+            return subprocess.run(["git", *a], cwd=r, capture_output=True, text=True, timeout=60, env=env if use_index else None)
+        except (OSError, subprocess.SubprocessError) as e:
+            return subprocess.CompletedProcess(a, 124, "", str(e))
+
+    blobs = {}
+    for rel, data in payload.items():  # store exactly these bytes now; later edits to the file don't change what is sent
+        try:
+            h = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=r, input=data, capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            h = None
+        blobs[rel] = h.stdout.decode().strip() if h is not None and h.returncode == 0 else ""
+        if not blobs[rel]:
+            shutil.rmtree(tmpd, ignore_errors=True)
+            return f"couldn't add {rel} — nothing was shared"
+    try:
+        for _ in range(4):  # a teammate may publish at the same moment: refetch, re-check and retry
+            if run("fetch", "-q", "origin", branch).returncode != 0:
+                return f"couldn't fetch origin/{branch} — commit and push .wren-team/ yourself"
+            parent = run("rev-parse", "--verify", f"origin/{branch}^{{commit}}").stdout.strip()
+            if not parent:
+                return f"origin has no {branch} branch yet — push it once, then retry"
+            problem = _publish_guard(r, parent, payload) or (check(parent, payload) if check else "") \
+                or _claim_check(r, parent, payload, ours=claim, force=force)  # every status publication; force
+            # covers only the claim being made (`claim`), never other unshared claims in the same file
+            if problem:
+                return problem
+            if run("read-tree", parent, use_index=True).returncode != 0:
+                return "couldn't read the remote tree"
+            for rel, blob in blobs.items():
+                if run("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", use_index=True).returncode != 0:
+                    return f"couldn't add {rel} — nothing was shared"
+            tree = run("write-tree", use_index=True).stdout.strip()
+            if not tree:
+                return "couldn't build the commit — nothing was shared"
+            if tree == run("rev-parse", f"{parent}^{{tree}}").stdout.strip():
+                return ""  # already there
+            commit = run("commit-tree", tree, "-p", parent, "-m", f"wren team: {msg}").stdout.strip()
+            if not commit:
+                return "couldn't create the commit (is git user.name/email set?)"
+            pushed = run("push", "-q", "--no-verify", "origin", f"{commit}:refs/heads/{branch}")
+            if pushed.returncode == 124:
+                return (f"the push timed out — it may or may not have reached {branch}. To check, run "
+                        f"`git fetch origin {branch}` then `git show origin/{branch}:{rels[0]}`")
+            if pushed.returncode == 0:
+                try:  # the team already has it; a stale local copy of main only costs a re-sync
+                    refreshed = run("fetch", "-q", "origin", branch).returncode == 0 and \
+                        refresh_snapshot(r, f"origin/{branch}")
+                except (OSError, subprocess.SubprocessError):
+                    refreshed = False
+                if not refreshed:  # shared fine; only this machine's view of main is behind
+                    print("wren: shared, but couldn't refresh your local copy of main's team files — run "
+                          "`wren team sync` to see the latest board", file=sys.stderr)
+                return ""
+        return f"couldn't push to {branch} (protected branch?) — commit and push .wren-team/ yourself"
+    finally:
+        shutil.rmtree(tmpd, ignore_errors=True)
+
+
