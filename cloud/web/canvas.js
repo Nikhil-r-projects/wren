@@ -1,4 +1,4 @@
-/* Wren canvas: the project drawn as cards and connections, at three levels (after Co-DNA's architecture /
+/* Wren canvas: the project drawn as cards and connections, at four levels (Contract first) (after Co-DNA's architecture /
    function flow / logic flow diagrams), built from what Wren already knows: who is in the group, what each
    person's code declares (the agent registry), which file uses whose code (links found in commits), the API
    contract, and the task board. No AI call, so it costs nothing and is the same for everyone.
@@ -8,12 +8,12 @@
 (function () {
   "use strict";
   const NS = "http://www.w3.org/2000/svg";
-  const LEVELS = [["team", "Team"], ["code", "Code"], ["work", "Work"], ["diagrams", "Diagrams"]];
+  const LEVELS = [["contract", "Contract"], ["team", "Team"], ["code", "Code"], ["work", "Work"]];
   const ABOUT = {
     team: "Who is in the project, which parts of the code they own, and whose code they rely on.",
     code: "Each person's files and what they declare. An arrow means a file uses someone else's endpoint, function, type or table.",
     work: "Every task by status. An arrow means one task mentions another; a coloured edge marks code that belongs to someone else.",
-    diagrams: "",
+    contract: "Every endpoint in the team's API contract, drawn by Wren from the plan, the code agents report and the task board. Nobody draws it; it moves on its own as work lands.",
   };
   const KIND_LABEL = { endpoint: "endpoint", function: "function", type: "type", component: "component", env: "env", table: "table", event: "event", file: "file", planned: "planned" };
   const STATUS = [["todo", "To do"], ["doing", "In progress"], ["review", "In review"], ["done", "Done"]];
@@ -81,6 +81,33 @@
     return { nodes, edges };
   }
 
+  // The API contract, one card per endpoint, in the column that says where it stands. Status comes from facts, not
+  // from anyone dragging a card: built = an agent's commit declared it; clash = a reported conflict names it or two
+  // people declared it; being built = an open task mentions it; otherwise planned.
+  const CONTRACT = [["todo", "Planned"], ["doing", "Being built"], ["done", "Built"], ["clash", "Clash"]];
+  function contractGraph(d) {
+    const nodes = [], edges = [], modOwner = {};
+    (d.plan.modules || []).forEach((m) => (modOwner[m.name] = m.owner));
+    const declared = {}; d.symbols.filter((x) => x.kind === "endpoint").forEach((x) => (declared[x.name] = declared[x.name] || new Set()).add(x.owner));
+    const clashText = d.events.filter((e) => (e.data && e.data.kind) === "conflict" || e.verb === "conflict")
+      .map((e) => [e.detail || "", ...((e.data && e.data.symbols) || []).map((x) => x.name || "")].join(" "));
+    const lane = {}, y = {};
+    CONTRACT.forEach(([st, label], i) => { lane[st] = i; y[st] = 70; nodes.push({ id: "lane:" + st, kind: "lane", lane: i, x: i * 290, y: 0, w: 250, h: 46, title: label, status: st }); });
+    (d.plan.endpoints || []).forEach((e) => {
+      const nm = `${e.method} ${e.path}`, owner = modOwner[e.owner] || e.owner, who = declared[nm] ? [...declared[nm]] : [];
+      const tasks = d.tasks.filter((t) => String(t.do).includes(e.path) || (e.id && String(t.do).includes("`" + e.id)));
+      const clash = who.length > 1 || clashText.some((c) => c.includes(e.path) || (e.id && new RegExp(`\\b${e.id}\\b`).test(c)));
+      const st = clash ? "clash" : who.length ? "done" : tasks.some((t) => t.status === "doing" || t.status === "review") ? "doing" : "todo";
+      const users = [...new Set((e.consumers || []).map((c) => modOwner[c] || c).filter((c) => c && c !== owner))];
+      const sub = `${owner || "nobody"} owns it` + (users.length ? ` · ${users.join(", ")} calls it` : "") + (clash && who.length > 1 ? ` · declared by ${who.join(" and ")}` : "");
+      const lines = Math.min(3, Math.ceil(sub.length / 30)), hgt = 58 + lines * 18 + (tasks.length ? 18 : 0);
+      nodes.push({ id: "ep:" + nm, kind: "api", lane: lane[st], x: lane[st] * 290, y: y[st], w: 250, h: hgt, title: nm, sub, owner, status: st,
+        chips: tasks.map((t) => t.id).slice(0, 4), chipLabel: "tasks" });
+      y[st] += hgt + 18;
+    });
+    return { nodes, edges };
+  }
+
   function workGraph(d) {
     const nodes = [], edges = [], ids = new Set(d.tasks.map((t) => t.id));
     const symOwner = {}; d.symbols.forEach((x) => { if (x.name.length > 3) symOwner[x.name] = x.owner; });
@@ -127,8 +154,8 @@
   function view(ctx) {
     const { h, toast, openSheet, avatarColor, data, groupId, B } = ctx;
     const LS = window.WrenStore.LS;
-    let level = LS.get("wren.canvas.level", "code"), boardEl = null;
-    if (!LEVELS.some(([l]) => l === level)) level = "code";
+    let level = LS.get("wren.canvas.level", "contract");
+    if (!LEVELS.some(([l]) => l === level)) level = "contract";
     let query = "", selected = null, cam = { x: 40, y: 30, k: 1 };
     const posKey = () => `wren.canvas.pos.${groupId}.${level}`;
 
@@ -146,8 +173,7 @@
     let g = null, byId = {};
 
     function build() {
-      if (level === "diagrams") { g = { nodes: [], edges: [] }; byId = {}; return; }
-      g = { team: teamGraph, code: codeGraph, work: workGraph }[level](data);
+      g = { contract: contractGraph, team: teamGraph, code: codeGraph, work: workGraph }[level](data);
       const saved = LS.get(posKey(), {}) || {};
       g.nodes.forEach((n) => { if (saved[n.id]) { n.x = saved[n.id][0]; n.y = saved[n.id][1]; } });
       byId = Object.fromEntries(g.nodes.map((n) => [n.id, n]));
@@ -197,14 +223,14 @@
           s("text", { x: "14", y: "38", class: "t mono" }, clip(n.title, 24)), s("text", { x: "14", y: "56", class: "sub" }, n.sub));
         return gEl;
       }
-      if (n.kind === "task") {
-        gEl.append(s("rect", { class: "box", width: n.w, height: n.h, rx: "3" }), s("rect", { class: "stbar", width: "6", height: n.h }),
-          s("text", { x: "18", y: "24", class: "t mono" }, n.title), s("circle", { class: "av c" + col, cx: n.w - 22, cy: "19", r: "11" }),
+      if (n.kind === "task" || n.kind === "api") {
+        gEl.append(s("rect", { class: "box", width: n.w, height: n.h, rx: n.kind === "api" ? "12" : "3" }), s("rect", { class: "stbar", width: "6", height: n.h }),
+          s("text", { x: "18", y: "24", class: "t mono" }, clip(n.title, n.kind === "api" ? 24 : 40)), s("circle", { class: "av c" + col, cx: n.w - 22, cy: "19", r: "11" }),
           s("text", { class: "avt sm", x: n.w - 22, y: "23" }, (n.owner || "?").slice(0, 2).toUpperCase()));
         const words = String(n.sub).split(" "), lines = [""];
         words.forEach((w) => { if ((lines[lines.length - 1] + " " + w).trim().length > 30) lines.push(w); else lines[lines.length - 1] = (lines[lines.length - 1] + " " + w).trim(); });
         lines.slice(0, 4).forEach((l, i) => gEl.append(s("text", { x: "18", y: 46 + i * 18, class: "sub" }, l)));
-        if (n.chips.length) gEl.append(s("text", { x: "18", y: n.h - 10, class: "chip" }, "touches " + n.chips.join(", ")));
+        if (n.chips.length) gEl.append(s("text", { x: "18", y: n.h - 10, class: "chip" }, (n.chipLabel || "touches") + " " + n.chips.join(", ")));
         return gEl;
       }
       // file / contract card with one row per declared item
@@ -354,18 +380,15 @@
     const stage = h("div", { class: "cv-stage paper" }, svg, tools, panel);
     panel.hidden = true;
     const graphPart = h("div", { class: "cv-graph" }, bar, about, legend, stage, list);
-    const boardPart = h("div", { class: "cv-boards" });
     function showLevel() {
-      const diagrams = level === "diagrams";
-      graphPart.hidden = diagrams; boardPart.hidden = !diagrams;
-      if (diagrams) { if (!boardEl && window.WrenBoard && ctx.board) { boardEl = window.WrenBoard.view(ctx.board); boardPart.append(boardEl); } return; }
+      legend.hidden = level === "contract";
       build(); draw(); requestAnimationFrame(() => requestAnimationFrame(fit));
     }
     seg.classList.add("cv-levels");
-    wrap.append(seg, graphPart, boardPart);
+    wrap.append(seg, graphPart);
     showLevel();
     return wrap;
   }
 
-  window.WrenCanvas = { view, graphs: { team: teamGraph, code: codeGraph, work: workGraph }, mermaid };
+  window.WrenCanvas = { view, graphs: { contract: contractGraph, team: teamGraph, code: codeGraph, work: workGraph }, mermaid };
 })();

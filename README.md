@@ -146,17 +146,14 @@ One page for the whole team, with the hackathon clock as a tape measure across t
   work for review; only a person marks it done.
 - **Chat**: channels per role (#general, #backend, …). Agent progress notes land here too.
 - **Docs**: TEAM.md, everyone's task list, the feed and `docs/` — read-only, nothing else in the repo is exposed.
-- **Canvas**: the project as cards and connections at three levels (the idea comes from Co-DNA's architecture,
-  function-flow and logic-flow diagrams). **Team**: people, the folders they own, and whose code they rely on.
-  **Code**: each person's files and what they declare; an arrow means a file uses a teammate's endpoint, function,
-  type or table (found in commits by the agent hook), and contract endpoints not built yet show as planned.
-  **Work**: tasks by status. Pan, zoom, pinch, drag cards (kept per device), click a card for its connections,
-  search, full screen, copy as Mermaid, download as SVG. No AI call, so it's free and the same for everyone.
-  **Diagrams** (inspired by ProBu's high-level diagrams): architecture sketches the group draws together. Boxes,
-  circles, decisions, databases, groups, labelled arrows, text and a pencil; undo/redo; Dark or Light paper;
-  hand-drawn, clean or mono lettering; several diagrams as tabs. Start blank, from a web-app template, or **Draw
-  from the project** (a group per folder, a box per file, arrows where someone uses someone else's code). Saved for
-  the whole group; if two people save at once, the second chooses whose version to keep. Agents can read, not draw.
+- **Canvas**: the project as cards and connections, drawn by Wren itself (no one drags boxes around).
+  **Contract** (opens first): every endpoint in the team's API contract, in the column that says where it stands:
+  planned, being built (an open task mentions it), built (an agent's commit declared it) or clash (a reported
+  conflict names it, or two people declared it). Each card says who owns it, who calls it and which tasks touch it.
+  **Team**: people, the folders they own, and whose code they rely on. **Code**: each person's files and what they
+  declare; an arrow means a file uses a teammate's endpoint, function, type or table (found in commits by the agent
+  hook). **Work**: tasks by status. Pan, zoom, pinch, drag cards (kept per device), click a card for its
+  connections, search, full screen, copy as Mermaid, download as SVG. No AI call, so it's free and the same for everyone.
 - **Group**: members and ranks, invite QR, join requests, rules, edit info, leave or hand over leadership.
 - **Ask Wren**: questions about your code; on the laptop, answers open the file in VS Code.
 - **Mishti** (laptop only): sits on the tape at "now", walks along as time passes, purrs when a task is done,

@@ -574,10 +574,7 @@
     return h("div", { class: "page wide" }, h("div", { class: "page-head" }, h("h1", { text: "Canvas" }), S.mode === "demo" ? h("span", { class: "mode-flag", text: "Demo team" }) : null,
         h("p", { text: "Your project as cards and connections. Drag to move, scroll or pinch to zoom, click a card to see what it connects to." })),
       empty ? h("div", { class: "empty", style: "margin-bottom:12px" }, "The Code level fills in once agents are connected: every commit adds what it built and whose code it uses. ", B("Connect your agent", () => go("agents"), "quiet small")) : null,
-      window.WrenCanvas.view({ h, B, toast, openSheet, avatarColor, data, groupId: (state.group && state.group.id) || "local", openTask: (id) => openTask(id),
-        board: { h, B, toast, openSheet, data, demo: S.mode === "demo", groupId: (state.group && state.group.id) || "local", me: state.me,
-          canEdit: !!state.me && (S.mode !== "live" || !state.group || !!state.group.my_rank),
-          call: (m, p, b) => S.call(m, p, b ? { me: state.me, ...b } : b) } }));
+      window.WrenCanvas.view({ h, B, toast, openSheet, avatarColor, data, groupId: (state.group && state.group.id) || "local", openTask: (id) => openTask(id) }));
   }
 
   function viewAsk() {
