@@ -320,7 +320,7 @@ def make_handler(engine: Engine, token: str, allowed_hosts=()):
                     from wren import team
                     proj = (qs.get("project") or [None])[0] or engine.default_project
                     if u.path == "/team/board":
-                        return self._send(200, team.board(proj))
+                        return self._send(200, team.board_columns(proj))
                     return self._send(200, {"events": team.activity(proj, int((qs.get("limit") or ["40"])[0]),
                                                                     (qs.get("channel") or [None])[0])})
                 if u.path == "/status":
@@ -471,7 +471,7 @@ def make_handler(engine: Engine, token: str, allowed_hosts=()):
                     from wren import team
                     proj = p or engine.default_project
                     if b.get("status") == "claim":
-                        return self._send(200, team.claim(me, b["task_id"], None, proj))
+                        return self._send(200, team.claim_task(me, b["task_id"], None, proj))
                     return self._send(200, team.move(me, b["task_id"], b["status"], b.get("note", ""), None, proj))
                 if u.path == "/team/post":
                     from wren import team

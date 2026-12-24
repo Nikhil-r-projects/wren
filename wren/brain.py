@@ -308,7 +308,17 @@ class Brain:
     def remember(self, note: str, title: str = "") -> Path:
         d = self.state / "notes"
         d.mkdir(parents=True, exist_ok=True)
-        p = d / f"{time.strftime('%Y-%m-%d')}.md"
+        who = os.environ.get("WREN_ME", "")
+        if not who:
+            from wren.config import load as load_cfg
+            team_cfg = load_cfg().get("team")
+            who = team_cfg.get("me", "") if isinstance(team_cfg, dict) else ""
+        if isinstance(who, (int, float)) and not isinstance(who, bool):
+            who = str(who)  # `wren config set team.me 0` stores a number: still that person's notes
+        who = who if isinstance(who, str) else ""  # a list or object can't name anyone
+        who = re.sub(r"[^a-z0-9]+", "-", who.lower()).strip("-")
+        # one file per person per day: teammates' notes are committed and shared, and never conflict
+        p = d / f"{time.strftime('%Y-%m-%d')}{'-' + who if who else ''}.md"
         with p.open("a", encoding="utf-8") as f:
             f.write(f"\n## {title or time.strftime('%H:%M')}\n{note.strip()}\n")
         self.chunks = []

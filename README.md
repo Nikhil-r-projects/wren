@@ -83,9 +83,25 @@ so **every teammate's AI agent works from the same contract**.
 |---|---|
 | `wren team check` | Finds what breaks at merge: renamed endpoints, client calls not in the contract, `userId` vs `user_id`, env vars missing from `.env.example`, committed `.env`, two lockfiles, port clashes, duplicate functions across modules, edits in someone else's module, stale branches. Says **who** must fix **what**, with file:line. Runs as a pre-push hook. |
 | `wren team feature "add comments on reports"` | Turns one person's idea into an additive contract change and concrete tasks for the backend/frontend/ML/pitch owners, delivered via the team feed in git. |
-| `wren team sync --me Ravi` | Pull, then show what's new for you and your next tasks. |
+| `wren team join --me Ravi --agent "Copilot"` | Once after cloning: who you are, which AI agent you use, and git set up so team files never conflict. |
+| `wren team board` | Who is doing what right now, who is idle, what's overdue with nobody on it, and the must-haves. |
+| `wren team claim re-2` (or `"what I'm starting"`) | Say you're starting something. Pushed to main at once; refused if a teammate already claimed the same or similar work. |
+| `wren team prompt` | A ready brief for **your** AI agent: your task, your folders, the contract, and what teammates are on right now. Also the `team_prompt` MCP tool. |
+| `wren team assign Meera "record the restart clip"` | The lead hands out work; it lands in their tasks, board and prompt. |
+| `wren team done re-2` | Marks it done in your own status file and shares it. |
+| `wren team sync --me Ravi` | Pull, rebuild the generated files, then show what's new for you and your next tasks. |
 | `wren team announce "…" --to backend` | Tell a role or person about a change. |
-| `wren team scenarios` | The 30 scenarios Wren handles (hackathon and company). |
+| `wren team scenarios` | The 36 scenarios Wren handles (hackathon and company). |
+
+**Agent projects** (an AI-agent team doing a chore unattended, e.g. overnight):
+```bash
+wren team init "Overnight agents that fix flaky tests" --stack agents --hours 144 \
+  --members "Perry:agents,Asha:integrations,Ravi:reliability,Meera:pitch" \
+  --must "quality gate passing on main, 6 hours unattended with a log, pull-the-plug restart test, video under 3 min"
+```
+The contract becomes the `Job` the agents hand each other, a JSON-lines run log and checkpoints; every must-have gets
+one owner (`"what@Name"` to choose). Every change, message and status is its own file in `.wren-team/`, so four people
+pushing in the same hour don't conflict.
 
 **One board for people and their AI agents.** Every task moves To do → In progress → In review → Done, and the
 timeline in `.wren-team/activity.jsonl` shows who did what — a teammate or the agent working for them.
@@ -275,7 +291,7 @@ tests/           python -m unittest discover tests
 ```
 
 ## Honest status (v0.4)
-- ✅ 77 Python tests + extension/pet smoke tests. Deep research, decide and team mode are tested against a fake internet
+- ✅ 119 Python tests + extension/pet smoke tests. Deep research, decide and team mode are tested against a fake internet
   covering every API, and team mode against a real git repo with planted integration breaks.
 - ⚠️ From the build sandbox only GitHub was reachable live; the other APIs were checked against their 2026 docs and live
   calls made from a browser. Semantic Scholar's anonymous pool often returns 429 — Wren skips it after one failure.

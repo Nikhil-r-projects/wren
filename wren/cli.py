@@ -560,21 +560,54 @@ def cmd_debt(a):
         raise SystemExit(f"wren: DebtSight gate failed (--fail-on {a.fail_on})")
 
 
+def _share_state(problem: str) -> str:
+    return "UNKNOWN whether it was shared" if "timed out" in problem else "NOT shared"
+
+
 def cmd_team(a):
+    try:
+        _cmd_team(a)
+    except ValueError as e:  # no plan, unknown teammate, … → one plain line, not a traceback
+        raise SystemExit(f"wren: {e}")
+
+
+def _cmd_team(a):
     from wren import team, team_scenarios
+
+    def share(paths, msg, later=False):  # coordination files go straight to main so teammates see them on their next sync
+        if a.no_push:
+            print(DIM("   Not pushed (--no-push): commit and push .wren-team/ yourself."))
+            return ""
+        problem = team.publish(paths, msg, a.project)
+        if problem:  # saved here, but teammates can't see it: say so and fail, so scripts notice
+            fail = f"   ⚠ Saved on this machine; {_share_state(problem)}: {problem}"
+            if later:  # the caller has more to do first (e.g. update Scaffold), then exits with this
+                return fail
+            raise SystemExit(fail)
+        print(DIM("   Shared with the team (pushed to main)."))
+        return ""
+
+    def status_file(name):
+        return team.status_path(team.root(a.project), name)
     cfg = config.load()
-    me = a.me or os.environ.get("WREN_ME") or cfg.get("team", {}).get("me") or ""
+    me = team.pick_me(a.me, os.environ.get("WREN_ME"), (cfg.get("team") or {}).get("me"))
+    need_me = 'who are you? add --me <your name>   (or once: wren team join --me <name>)'
     if a.action == "init":
         if not a.text:
-            raise SystemExit('usage: wren team init "<idea>" --members "Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch"')
-        plan, files = team.init(" ".join(a.text), a.members or "", a.stack, a.hours, a.project)
+            raise SystemExit('usage: wren team init "<idea>" --members "Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch" '
+                             '[--stack agents] [--must "quality gate, 6h unattended log@Ravi, 3-min video"]')
+        must = [x for x in (a.must or "").split(",") if x.strip()]
+        plan, files = team.init(" ".join(a.text), a.members or "", a.stack, a.hours, a.project, must)
         hook = team.install_hook(a.project)
         print(f"{OK} Team plan for {len(plan['members'])} people · {len(plan['endpoints'])} endpoints · stack {plan['stack']}")
         for m in plan["members"]:
             print(f"   {ACC(m['name']):12} {m['role']:9} → .wren-team/tasks/{m['handle']}.md")
         print(f"   Contract: .wren-team/contract.ts / contract.py / openapi.yaml · mocks in .wren-team/mocks/")
         print(f"   {'pre-push check installed' if hook else 'run `git init` then `wren team hook` for the pre-push check'}")
-        print(DIM("   Commit .wren-team/, TEAM.md, .github/CODEOWNERS and push — every teammate then runs: wren team sync --me <name>"))
+        for mu in plan.get("must", []):
+            print(f"   must-have {mu['id']}: {mu['what']} → {mu['owner']}")
+        print(DIM("   Commit .wren-team/, TEAM.md, .gitattributes, .github/CODEOWNERS and push — every teammate then runs:\n"
+                  "   wren team join --me <name> --agent \"<their AI agent>\""))
     elif a.action == "check":
         r = team.check(a.project, me)
         print(r["markdown"])
@@ -585,7 +618,7 @@ def cmd_team(a):
         print(f"{OK} Contract v{r['version']}: " + "; ".join(r["change"]))
         for who, what in r["actions"]:
             print(f"   → {ACC(who)}: {what}")
-        print(DIM("   Commit and push .wren-team/ so they see it on `wren team sync`."))
+        fail = share(r["files"], f"feature from {me or 'someone'}", later=True)
         from wren import scaffold_link as sl
         r = team.root(a.project)
         if sl.read_binding(r):  # connected to a Scaffold engine: their agents see it immediately too
@@ -594,31 +627,80 @@ def cmd_team(a):
                 print(f"   {OK} Scaffold updated live ({out['contracts_created']} contract(s), {out['tasks_created']} task(s))")
             except sl.ScaffoldError as e:
                 print(f"   {DIM('Scaffold not updated: ' + str(e))}")
+        if fail:  # git sharing failed: still exit nonzero, after Scaffold had its chance
+            raise SystemExit(fail)
     elif a.action == "announce":
         e = team.announce(" ".join(a.text), a.to.split(",") if a.to else None, me or None, a.project)
-        print(f"{OK} Told {', '.join(e['to'])}. Commit + push .wren-team/feed.md.")
+        print(f"{OK} Told {', '.join(e['to'])}.")
+        share([e["file"]], f"message from {me or 'someone'}")
     elif a.action == "sync":
         if not me:
-            raise SystemExit("who are you? wren team sync --me <your name>   (or: wren config set team.me <name>)")
+            raise SystemExit(need_me)
         r = team.sync(me, a.project, pull=not a.no_pull)
+        if r["problem"]:
+            print(f"⚠ {r['problem']}")
         print(r["new"] or f"{OK} Nothing new for {me}.")
         if r["open_tasks"]:
             print(ACC("\n Your next tasks"))
             for t in r["open_tasks"][:4]:
                 print(f"   {t['id']} {DIM(t['due'])}  {t['do']}")
-    elif a.action in ("done", "claim", "review", "start", "reopen", "comment"):
+    elif a.action == "done":
+        if not me or not a.text:
+            raise SystemExit("usage: wren team done <task-id> --me <name>")
+        if not team.done(me, a.text[0], a.project):
+            raise SystemExit(f"no task {a.text[0]!r} on {me}'s list (see `wren team board`)")
+        print(f"{OK} {a.text[0]} done.")
+        share([status_file(me)], f"{me} finished {a.text[0]}")
+    elif a.action == "join":
+        if not me:
+            raise SystemExit(need_me)
+        name = team.join(me, a.agent or "", a.project)
+        team_cfg = cfg.get("team") if isinstance(cfg.get("team"), dict) else {}
+        cfg["team"] = {**team_cfg, "me": str(name)}  # stored as text: a name like "123" must not become a number
+        config.save(cfg)  # this machine is you from now on
+        print(f"{OK} You are {name}{' using ' + a.agent if a.agent else ''}. Git is set up so team files merge cleanly.")
+        share([status_file(name)], f"{name} joined")
+        print(DIM(f"   Next: wren team board · wren team claim <task-id> --me {name} · wren team prompt --me {name}"))
+    elif a.action == "claim":
+        if not me or not a.text:
+            raise SystemExit('usage: wren team claim <task-id or "what you are starting"> --me <name> [--force]')
+        r = team.claim_and_share(me, " ".join(a.text), a.project, force=a.force, push=not a.no_push)
+        for c in r["conflicts"]:
+            print(f"⚠ {c}")
+        if not r["ok"]:
+            raise SystemExit(r["problem"] or "Not claimed — talk to them first, or add --force if it really is different work.")
+        print(f"{OK} Claimed {r['task'] or r['what'][:60]}.")
+        if r["problem"]:
+            raise SystemExit(f"   ⚠ Saved on this machine; {_share_state(r['problem'])}: {r['problem']}")
+        print(DIM("   Shared with the team (pushed to main)." if r["shared"] else
+                  "   Not pushed (--no-push): commit and push .wren-team/ yourself."))
+    elif a.action == "release":
+        if not me:
+            raise SystemExit(need_me)
+        print(f"{OK} Released {team.release(me, ' '.join(a.text), a.project)} claim(s).")
+        share([status_file(me)], f"{me} released work")
+    elif a.action == "board":
+        print(team.board(a.project))
+    elif a.action == "prompt":
+        if not me:
+            raise SystemExit(need_me)
+        print(team.prompt(me, a.text[0] if a.text else "", a.project))
+    elif a.action == "assign":
+        if len(a.text) < 2:
+            raise SystemExit('usage: wren team assign <name or role> "<what to do>" --me <lead>')
+        r = team.assign(a.text[0], " ".join(a.text[1:]), me or None, path=a.project)
+        print(f"{OK} {r['task_id']} → {r['to']}.")
+        share(r["files"], f"task for {r['to']}")
+    elif a.action in ("review", "start", "reopen", "comment"):
         if not a.text:
             raise SystemExit(f"usage: wren team {a.action} <task-id>" + (' "text"' if a.action == "comment" else ""))
         tid, rest = a.text[0], " ".join(a.text[1:])
         try:
-            if a.action == "claim":
-                r = team.claim(me or None, tid, a.agent, a.project)
-                print(f"{OK} {r['event'].get('agent') or me or 'you'} claimed {tid}: {r['task']['do'][:90]}")
-            elif a.action == "comment":
+            if a.action == "comment":
                 team.comment(me or None, tid, rest, a.agent, a.project)
                 print(f"{OK} Commented on {tid}.")
             else:
-                st = {"done": "done", "review": "review", "start": "doing", "reopen": "todo"}[a.action]
+                st = {"review": "review", "start": "doing", "reopen": "todo"}[a.action]
                 team.move(me or None, tid, st, rest, a.agent, a.project)
                 print(f"{OK} {tid} → {team.STATUS_LABEL[st]}")
         except (KeyError, ValueError) as e:
@@ -627,8 +709,6 @@ def cmd_team(a):
     elif a.action == "post":
         team.post(me or None, " ".join(a.text), a.channel, a.agent, None, a.project)
         print(f"{OK} Posted in #{a.channel.lstrip('#')}.")
-    elif a.action == "board":
-        print(team.render_board(team.board(a.project)))
     elif a.action == "activity":
         ev = team.activity(a.project, a.limit, a.channel if a.channel != "general" or a.only_channel else None,
                            a.text[0] if a.text else None)
@@ -876,20 +956,24 @@ def main(argv=None) -> int:
     s.add_argument("--explain", action="store_true", help="ask your AI brain what to fix first")
     s.set_defaults(fn=cmd_debt)
     s = sub.add_parser("team", help="team mode: contract, owners, drift check, change propagation (4–5 people)")
-    s.add_argument("action", choices=["init", "check", "feature", "announce", "sync", "done", "context", "hook", "scenarios",
-                                      "connect", "push", "pull",
-                                      "claim", "start", "review", "reopen", "comment", "post", "board", "activity"])
+    s.add_argument("action", choices=["init", "join", "board", "claim", "release", "done", "prompt", "assign", "check", "feature",
+                                      "announce", "sync", "context", "hook", "scenarios", "connect", "push", "pull",
+                                      "start", "review", "reopen", "comment", "post", "activity"])
     s.add_argument("--engine", help="Scaffold engine URL (team connect)")
     s.add_argument("--project", dest="scaffold_project", help="Scaffold project id (team connect)")
     s.add_argument("text", nargs="*")
     s.add_argument("--members", help='"Asha:frontend,Ravi:backend,Meera:ml,Kiran:pitch"')
-    s.add_argument("--stack", default="react-fastapi", choices=["react-fastapi", "react-express", "nextjs"])
+    s.add_argument("--stack", default="react-fastapi", choices=["react-fastapi", "react-express", "nextjs", "agents"],
+                   help="agents = an AI-agent team doing a chore unattended (job contract, run log, checkpoints)")
+    s.add_argument("--must", help='hackathon must-haves, comma list; "what@Name" picks the owner')
+    s.add_argument("--no-push", action="store_true", help="claim/done/feature/assign: don't push the team file to main")
+    s.add_argument("--force", action="store_true", help="team claim: claim even if it looks like a teammate's work")
     s.add_argument("--hours", type=int, default=24)
     s.add_argument("--me", help="your name in the team plan (or WREN_ME / config team.me)")
     s.add_argument("--to", help="comma list of names or roles (frontend,backend,ml,…)")
     s.add_argument("--strict", action="store_true", help="exit 1 on high/critical (pre-push, CI)")
     s.add_argument("--no-pull", action="store_true")
-    s.add_argument("--agent", help='the AI agent acting for you, e.g. "Claude Code" (claim/review/comment/post)')
+    s.add_argument("--agent", help='the AI agent acting for you, e.g. "Claude Code" (join/review/comment/post)')
     s.add_argument("--channel", default="general", help="channel for `post` / filter for `activity` (e.g. fieldwork)")
     s.add_argument("--only-channel", action="store_true", help="activity: only #general (the default shows every channel)")
     s.add_argument("--limit", type=int, default=30, help="activity: how many events")

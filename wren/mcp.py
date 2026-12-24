@@ -66,6 +66,18 @@ TOOLS = [
     {"name": "team_feature",
      "description": "TEAM MODE. You need something from another teammate's module (new endpoint, field, rename). Records an additive contract change and gives the owners concrete tasks via the team feed — instead of editing their files.",
      "inputSchema": {"type": "object", "properties": {"description": {"type": "string"}, "me": {"type": "string"}}, "required": ["description"]}},
+    {"name": "team_prompt",
+     "description": "TEAM MODE. Your full brief for the teammate you work for: their next (or given) task, folders you may edit, the contract, and what teammates are doing right now so you don't duplicate it.",
+     "inputSchema": {"type": "object", "properties": {"me": {"type": "string"}, "task_id": {"type": "string"}}}},
+    {"name": "team_board",
+     "description": "TEAM MODE. Who is doing what right now, idle teammates, overdue unclaimed tasks and hackathon must-haves.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "team_claim",
+     "description": "TEAM MODE. Call BEFORE starting work: claims a task id or a short description. Fails if a teammate already claimed the same or similar work.",
+     "inputSchema": {"type": "object", "properties": {"what": {"type": "string"}, "me": {"type": "string"}}, "required": ["what"]}},
+    {"name": "team_done",
+     "description": "TEAM MODE. Mark a task done for the teammate you work for (after team_check is clean).",
+     "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}, "me": {"type": "string"}}, "required": ["task_id"]}},
     {"name": "team_announce",
      "description": "TEAM MODE. Tell teammates about a change you made (to a name, a role like backend, or 'team').",
      "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}, "to": {"type": "string"}, "me": {"type": "string"}}, "required": ["message"]}},
@@ -85,12 +97,6 @@ TOOLS = [
     {"name": "agents_answer",
      "description": "AGENT CHANNEL. Answer a question another agent asked you (use the note id from your inbox).",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}, "text": {"type": "string"}}, "required": ["id", "text"]}},
-    {"name": "team_board",
-     "description": "TEAM MODE. The shared task board (To do / In progress / In review / Done) with who — person or AI agent — holds each task. Read it to pick your next task.",
-     "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "team_claim",
-     "description": "TEAM MODE. Claim a task before you start it so teammates and their agents don't do the same work. Fails if someone else already holds it.",
-     "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}, "agent": {"type": "string", "description": "your agent name, e.g. Claude Code"}, "me": {"type": "string", "description": "the teammate you work for"}}, "required": ["task_id"]}},
     {"name": "team_review",
      "description": "TEAM MODE. You finished a task: move it to In review with a one-line note of what changed and how to check it. Agents can't mark tasks done; a teammate does after reviewing.",
      "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}, "note": {"type": "string"}, "agent": {"type": "string", "description": "your agent name, e.g. Claude Code"}, "me": {"type": "string", "description": "the teammate you work for"}}, "required": ["task_id"]}},
@@ -200,13 +206,50 @@ class Server:
         return f"Contract v{r['version']}: " + "; ".join(r["change"]) + "\n" + "\n".join(f"- {w}: {t}" for w, t in r["actions"]) \
             + "\nCommit and push .wren-team/ so teammates get it."
 
+    def _me(self, me):
+        from wren import team
+        return team.pick_me(me, os.environ.get("WREN_ME"), (self.cfg.get("team") or {}).get("me"))
+
+    def team_prompt(self, me="", task_id=""):
+        from wren import team
+        return team.prompt(self._me(me), task_id, self._root())
+
+    def team_board(self):
+        from wren import team
+        return team.board(self._root())
+
+    def team_claim(self, what, me=""):
+        from wren import team
+        r = team.claim_and_share(self._me(me), what, self._root())
+        if not r["ok"]:
+            if r["problem"]:
+                return f"NOT claimed: {r['problem']}"
+            return "NOT claimed — someone is already on this:\n" + "\n".join(f"- {c}" for c in r["conflicts"]) + \
+                "\nPick another task (team_board) or ask the teammate."
+        if "timed out" in r["problem"]:
+            return (f"Claimed {r['task'] or r['what'][:80]}, but the push timed out, so it is UNKNOWN whether teammates "
+                    f"can see it. {r['problem'].split('. ', 1)[-1]} — don't trust team_board for this, it shows local state.")
+        if r["problem"]:
+            return (f"Claimed {r['task'] or r['what'][:80]} on this machine only — teammates CAN'T see it yet ({r['problem']}). "
+                    "Commit and push .wren-team/status/ now.")
+        return f"Claimed {r['task'] or r['what'][:80]} and shared it with the team (pushed to main)."
+
+    def team_done(self, task_id, me=""):
+        from wren import team
+        r = self._root()
+        if not team.done(self._me(me), task_id, r):
+            return f"No task {task_id} for this teammate."
+        problem = team.publish([team.status_path(r, self._me(me))], f"{self._me(me)} finished {task_id}", r)
+        if "timed out" in problem:
+            return ("Marked done, but the push timed out, so it is UNKNOWN whether teammates can see it. "
+                    f"{problem.split('. ', 1)[-1]} — don't trust team_board for this, it shows local state.")
+        return ("Marked done and shared with the team." if not problem else
+                f"Marked done on this machine only — teammates can't see it yet ({problem}). Commit and push .wren-team/status/.")
+
     def team_announce(self, message, to="team", me=""):
         from wren import team
         e = team.announce(message, [x.strip() for x in (to or "team").split(",")], me or self.cfg.get("team", {}).get("me"), self._root())
-        return f"Told {', '.join(e['to'])}. Commit and push .wren-team/feed.md."
-
-    def _me(self, me=""):
-        return me or self.cfg.get("team", {}).get("me")
+        return f"Told {', '.join(e['to'])}. Commit and push .wren-team/feed/."
 
     def agents_inbox(self, all=False):
         from wren import agentbus
@@ -233,15 +276,6 @@ class Server:
         from wren import agentbus
         agentbus.answer(self._root(), int(id), text)
         return f"Answered #{id}."
-
-    def team_board(self):
-        from wren import team
-        return team.render_board(team.board(self._root()))
-
-    def team_claim(self, task_id, agent="", me=""):
-        from wren import team
-        r = team.claim(self._me(me), task_id, agent or "AI agent", self._root())
-        return f"Claimed {task_id} (owner {r['owner']}): {r['task']['do']}"
 
     def team_review(self, task_id, note="", agent="", me=""):
         from wren import team

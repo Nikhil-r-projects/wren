@@ -152,7 +152,8 @@ def create(root, name: str, me: str, description: str = "", kind: str = "hackath
     plan = team.load(r)
     if plan is None:  # an ongoing project with no hackathon contract: an empty board the leader fills
         plan = team.blank_plan(name, [{"name": me, "role": area or "lead"}])
-        team.write_files(plan, r)
+        team.save(plan, r)
+        team.write_files(team.load(r), r)
     now = _now()
     members = [{"name": m["name"], "rank": "member", "area": m.get("role", ""), "joined": now, "added_by": me}
                for m in plan["members"]]
