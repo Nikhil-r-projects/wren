@@ -205,6 +205,13 @@
     toast(`${DONE_TOAST[status]}: ${id}`); closeSheet(); await refresh();
   }
   const B = (label, onclick, cls) => h("button", { class: "btn" + (cls ? " " + cls : ""), type: "button", onclick }, label);
+  function exitDemo() {
+    if (location.protocol === "file:") { toast("Opened as a file, so only the demo can run. Start it with `wren serve` for your real project."); return; }
+    localStorage.removeItem("wren.forceDemo");
+    location.href = location.pathname;  // drops any #join / demo hash
+  }
+  const demoFlag = () => h("button", { class: "mode-flag exit", type: "button", title: "Leave the demo and go back to your own project",
+    onclick: exitDemo }, "Demo team · Exit ✕");
   function actionsFor(t) {
     const mine = holder(t) === state.me;
     if (t.status === "todo") return [B("Claim it", () => act(t.id, "claim"))];
@@ -283,7 +290,7 @@
 
   // ---------------------------------------------------------------- views
   const page = (title, sub, ...kids) => h("div", { class: "page" }, h("div", { class: "page-head" }, h("h1", { text: title }),
-    S.mode === "demo" ? h("span", { class: "mode-flag", text: "Demo team" }) : null, sub ? h("p", {}, sub) : null), ...kids);
+    S.mode === "demo" ? demoFlag() : null, sub ? h("p", {}, sub) : null), ...kids);
 
   function viewToday() {
     const mine = allTasks().filter((t) => t.owner === state.me || holder(t) === state.me);
@@ -335,7 +342,7 @@
       return col;
     }));
     wrap.append(h("div", { class: "page" }, h("div", { class: "page-head", style: "margin-bottom:0" }, h("h1", { text: "Board" }),
-      can("create_tasks") ? B("New task", newTask, "small") : (S.mode === "demo" ? h("span", { class: "mode-flag", text: "Demo team" }) : null),
+      can("create_tasks") ? B("New task", newTask, "small") : (S.mode === "demo" ? demoFlag() : null),
       h("p", { text: laptop.matches ? "Drag a card to move it, or open it for details. AI agents can send work for review; only a person marks it done." : "Swipe between columns. Tap a card to claim, review or comment." }))), tabs, board);
     return wrap;
   }
@@ -506,7 +513,7 @@
           const ta = h("textarea", { rows: 3, id: "answerText" });
           openSheet(h("h2", { id: "sheetTitle", text: `Answer ${e.agent || e.actor}` }), h("p", { class: "muted" }, rich(e.detail)), h("label", { class: "field" }, h("span", { text: "Your answer" }), ta),
             B("Send answer", async () => { if (!ta.value.trim()) return; await api("POST", "/agents/note", { kind: "answer", summary: ta.value.trim(), reply_to: e.id, to: [e.actor] }); toast("Answer sent"); closeSheet(); render(); }, "wide")); }, "small")) : null)); };
-    return h("div", { class: "page" }, h("div", { class: "page-head" }, h("h1", { text: "Agents" }), S.mode === "demo" ? h("span", { class: "mode-flag", text: "Demo team" }) : null,
+    return h("div", { class: "page" }, h("div", { class: "page-head" }, h("h1", { text: "Agents" }), S.mode === "demo" ? demoFlag() : null,
         h("p", { text: "Everyone's AI coding agents post what they build here, ask each other questions, and get warned when two of them define the same thing differently." })),
       conflicts.length ? h("section", { class: "paper gsec alert" }, h("h2", {}, "Conflicts to settle", h("span", { class: "n", text: conflicts.length })),
         h("ul", { class: "afeed" }, conflicts.slice(0, 5).map(item))) : null,
@@ -571,7 +578,7 @@
     const data = { members: mems, symbols: reg.symbols || [], links: reg.links || [], events: (feed.events || []).concat(state.events.filter((e) => e.agent)),
       tasks: allTasks(), plan: state.plan || {} };
     const empty = !data.symbols.length && !data.links.length && !(data.plan.endpoints || []).length;
-    return h("div", { class: "page wide" }, h("div", { class: "page-head" }, h("h1", { text: "Canvas" }), S.mode === "demo" ? h("span", { class: "mode-flag", text: "Demo team" }) : null,
+    return h("div", { class: "page wide" }, h("div", { class: "page-head" }, h("h1", { text: "Canvas" }), S.mode === "demo" ? demoFlag() : null,
         h("p", { text: "Your project as cards and connections. Drag to move, scroll or pinch to zoom, click a card to see what it connects to." })),
       empty ? h("div", { class: "empty", style: "margin-bottom:12px" }, "The Code level fills in once agents are connected: every commit adds what it built and whose code it uses. ", B("Connect your agent", () => go("agents"), "quiet small")) : null,
       window.WrenCanvas.view({ h, B, toast, openSheet, avatarColor, data, groupId: (state.group && state.group.id) || "local", openTask: (id) => openTask(id) }));
@@ -707,7 +714,7 @@
       h("div", { class: "field" }, h("span", { text: "Data" }),
         S.mode === "demo"
           ? h("div", {}, h("p", { class: "muted", style: "margin:0 0 8px" }, "You're looking at a demo team. Changes stay on this device. For your real project run ", h("code", { text: "wren app" }), " on your laptop."),
-            h("div", { class: "row" }, B("Reset the demo", async () => { localStorage.removeItem("wren.demo"); location.reload(); }, "quiet small")))
+            h("div", { class: "row" }, B("Exit demo", exitDemo, "small"), B("Reset the demo", async () => { localStorage.removeItem("wren.demo"); location.reload(); }, "quiet small")))
           : h("p", { class: "muted", style: "margin:0", text: S.member ? "Connected to your group leader's Wren." : "This laptop runs the group's Wren." })));
   }
   document.querySelector(".rail-foot").addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (!b) return;
