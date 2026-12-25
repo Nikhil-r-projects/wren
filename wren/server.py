@@ -2,7 +2,9 @@
 Clients: VS Code extension, floating mascot, CLI, and the /hud web panel (chat + mic)."""
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import queue
 import re
 import threading
@@ -145,8 +147,34 @@ class Engine:
                           "project": self.default_project})
 
 
-def make_handler(engine: Engine, token: str):
+APP_DIR = Path(__file__).parent / "data" / "app"
+MEMBER_GET = {"/boards", "/board", "/agents/feed", "/agents/registry", "/team/plan", "/team/board", "/team/activity", "/team/docs", "/team/doc", "/group"}   # what a group member's personal key can reach
+MEMBER_POST = {"/board/save", "/board/delete", "/agents/note", "/team/move", "/team/comment", "/team/post", "/team/task", "/team/task/assign", "/team/task/delete", "/ask", "/group/update", "/group/rules", "/group/invite", "/group/request", "/group/add", "/group/admin", "/group/leader", "/group/remove", "/group/leave"}
+APP_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+             ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json"}
+APP_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
+           "connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+
+
+def team_docs(root: Path) -> list[dict]:
+    """Markdown the team reads together: the plan, per-person procedures, the feed, the repo's docs. Nothing else is served."""
+    root = Path(root)
+    picks = [root / n for n in ("TEAM.md", "README.md", "AGENTS.md")] + [root / ".wren-team" / "feed.md"]
+    picks += sorted((root / ".wren-team" / "tasks").glob("*.md")) + sorted((root / "docs").rglob("*.md"))[:40]
+    out = []
+    for f in picks:
+        if f.is_file() and f.stat().st_size < 400_000:
+            rel = f.relative_to(root).as_posix()
+            kind = "plan" if rel in ("TEAM.md", "AGENTS.md") else "task list" if rel.startswith(".wren-team/tasks/") else \
+                "feed" if rel.endswith("feed.md") else "doc"
+            out.append({"path": rel, "title": f.stem.replace("-", " ").replace("_", " "), "kind": kind,
+                        "updated": int(f.stat().st_mtime)})
+    return out
+
+
+def make_handler(engine: Engine, token: str, allowed_hosts=()):
     hud = (Path(__file__).parent / "data" / "hud.html").read_text(encoding="utf-8")
+    allowed = {"127.0.0.1", "localhost", "::1", *[h.lower() for h in allowed_hosts]}
 
     class H(BaseHTTPRequestHandler):
         server_version = "wren"
@@ -167,11 +195,38 @@ def make_handler(engine: Engine, token: str):
         def _local_host(self) -> bool:
             # Blocks DNS-rebinding: a malicious site resolving its own domain to 127.0.0.1.
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
-            return host in ("127.0.0.1", "localhost", "::1")
+            return host in allowed
 
         def _authed(self, qs) -> bool:
             t = self.headers.get("X-Wren-Token") or (qs.get("token") or [""])[0]
-            return t == token
+            return hmac.compare_digest(t.encode(), token.encode())  # constant time: the app can be reachable on Wi-Fi
+
+        def _who(self, qs):
+            """('master', None) for this laptop's key, ('member', name) for a group member's personal key, else None."""
+            if self._authed(qs):
+                return ("master", None)
+            from wren import group
+            name = group.who(engine.default_project, self.headers.get("X-Wren-Token") or "")
+            return ("member", name) if name else None
+
+        def _me(self, ident, b=None):
+            return ident[1] if ident[0] == "member" else ((b or {}).get("me") or engine.cfg.get("team", {}).get("me"))
+
+        def _static(self, rel: str):
+            rel = rel or "index.html"
+            f = (APP_DIR / rel).resolve()
+            if APP_DIR.resolve() not in f.parents or not f.is_file() or f.suffix not in APP_TYPES:
+                return self._send(404, {"error": "not found"})
+            data = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", APP_TYPES[f.suffix])
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Security-Policy", APP_CSP)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(data)
 
         def _json(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
@@ -186,8 +241,26 @@ def make_handler(engine: Engine, token: str):
                 return self._send(403, {"error": "bad host"})
             if u.path == "/health":
                 return self._send(200, {"ok": True, "project": engine.default_project})
-            if not self._authed(qs):
-                return self._send(401, {"error": "bad token"})
+            if u.path == "/app":
+                self.send_response(301)
+                self.send_header("Location", "/app/")
+                self.end_headers()
+                return
+            if u.path.startswith("/app/"):  # the app's own files are public code; every API call below needs the token
+                return self._static(u.path[len("/app/"):])
+            if u.path in ("/group/preview", "/group/join-status"):  # guarded by the invite code / request secret instead
+                from wren import group
+                try:
+                    if u.path == "/group/preview":
+                        return self._send(200, group.preview(engine.default_project, (qs.get("code") or [""])[0], engine.cfg.get("team", {}).get("me")))
+                    return self._send(200, group.join_status(engine.default_project, (qs.get("id") or [""])[0], (qs.get("secret") or [""])[0]))
+                except ValueError as e:
+                    return self._send(403, {"error": str(e)})
+            ident = self._who(qs)
+            if not ident:
+                return self._send(401, {"error": "This key no longer works. You may have been removed from the group."})
+            if ident[0] == "member" and u.path not in MEMBER_GET:
+                return self._send(403, {"error": "Only the laptop running Wren can open that."})
             try:
                 if u.path == "/hud":
                     return self._send(200, hud.replace("__TOKEN__", token), "text/html; charset=utf-8")
@@ -200,6 +273,56 @@ def make_handler(engine: Engine, token: str):
                         return self._send(200, item)
                     except queue.Empty:
                         return self._send(204, b"")
+                if u.path in ("/boards", "/board"):
+                    from wren import boards
+                    try:
+                        if u.path == "/boards":
+                            return self._send(200, {"boards": boards.list_boards(engine.default_project)})
+                        return self._send(200, {"board": boards.get(engine.default_project, (qs.get("id") or [""])[0])})
+                    except boards.BoardError as e:
+                        return self._send(e.status, {"error": str(e)})
+                if u.path in ("/agents/feed", "/agents/registry"):
+                    from wren import agentbus
+                    bk = agentbus.backend(engine.default_project)
+                    return self._send(200, bk.feed() if u.path.endswith("feed") else bk.registry())
+                if u.path == "/group":
+                    from wren import group
+                    return self._send(200, {"group": group.view(engine.default_project, self._me(ident), engine.cfg.get("team", {}).get("me"))})
+                if u.path == "/connect":  # phones get the group's invite link, never this laptop's key
+                    from wren import group
+                    g = group.load(engine.default_project)
+                    if not g:
+                        return self._send(200, {"urls": {}, "need_group": True})
+                    code = group.invite(engine.default_project, self._me(ident) or group.leader(g), "get")
+                    return self._send(200, {"urls": {k: f"{v}#join={code}" for k, v in getattr(engine, "share_urls", {}).items()}})
+                if u.path == "/team/plan":
+                    from wren import team
+                    proj = (qs.get("project") or [None])[0] or engine.default_project
+                    from wren import group
+                    plan = team.load(team.root(proj)) or {}
+                    g = group.load(proj)
+                    me = self._me(ident)
+                    keep = ("idea", "members", "modules", "endpoints", "entity", "stack", "hours", "version")
+                    clock = (g and g["kind"] == "project" and group.clock(g)) or hack.status(proj) or group.clock(g)
+                    return self._send(200, {**{k: plan.get(k) for k in keep}, "hack": clock, "me": me,
+                                            "group": group.view(proj, me, engine.cfg.get("team", {}).get("me")), "who": ident[0]})
+                if u.path in ("/team/docs", "/team/doc"):
+                    from wren import team
+                    root = team.root((qs.get("project") or [None])[0] or engine.default_project)
+                    docs = team_docs(root)
+                    if u.path == "/team/docs":
+                        return self._send(200, {"docs": docs})
+                    want = (qs.get("path") or [""])[0]
+                    if want not in {d["path"] for d in docs}:  # only listed files, never arbitrary paths
+                        return self._send(404, {"error": "no such doc"})
+                    return self._send(200, {"path": want, "text": (root / want).read_text(encoding="utf-8", errors="replace")})
+                if u.path in ("/team/activity", "/team/board"):
+                    from wren import team
+                    proj = (qs.get("project") or [None])[0] or engine.default_project
+                    if u.path == "/team/board":
+                        return self._send(200, team.board_columns(proj))
+                    return self._send(200, {"events": team.activity(proj, int((qs.get("limit") or ["40"])[0]),
+                                                                    (qs.get("channel") or [None])[0])})
                 if u.path == "/status":
                     b = engine.brain()
                     return self._send(200, {"project": b.summary(), "hack": hack.status(b.root),
@@ -216,11 +339,45 @@ def make_handler(engine: Engine, token: str):
             u = urlparse(self.path)
             if not self._local_host():
                 return self._send(403, {"error": "bad host"})
-            if not self._authed(parse_qs(u.query)):
-                return self._send(401, {"error": "bad token"})
+            if u.path == "/group/join":  # guarded by the invite code
+                from wren import group
+                try:
+                    b = self._json()
+                    return self._send(200, group.join(engine.default_project, b.get("code", ""), b.get("name", ""), b.get("area", ""),
+                                                      engine.cfg.get("team", {}).get("me")))
+                except (ValueError, json.JSONDecodeError) as e:
+                    return self._send(403, {"error": str(e)})
+            ident = self._who(parse_qs(u.query))
+            if not ident:
+                return self._send(401, {"error": "This key no longer works. You may have been removed from the group."})
+            if ident[0] == "member" and u.path not in MEMBER_POST:
+                return self._send(403, {"error": "Only the laptop running Wren can do that."})
             try:
                 b = self._json()
+                if ident[0] == "member":
+                    b.pop("project", None)  # members act on the leader's project only
                 p = b.get("project")
+                me = self._me(ident, b)
+                if u.path.startswith(("/team/", "/group/")) or u.path == "/ask":
+                    from wren import group
+                    g = group.load(p or engine.default_project)
+                    if g and u.path != "/group/create":
+                        if not group.member(g, me):
+                            raise group.GroupError("Choose who you are in Settings first." if ident[0] == "master"
+                                                   else "You're not in this group any more.")
+                        if u.path == "/ask" and not group.can(g, me, "ask_wren"):
+                            raise group.GroupError("The group's settings don't let you use Ask Wren.")
+                        if u.path == "/team/post" and (b.get("channel") or "general") == "general" and not group.can(g, me, "send_general"):
+                            raise group.GroupError("Only admins can send messages in #general.")
+                        if u.path == "/team/task" and not group.can(g, me, "create_tasks"):
+                            raise group.GroupError("Only admins can create tasks in this group.")
+                        if u.path in ("/team/task/assign", "/team/task/delete"):
+                            from wren import team as _t
+                            owner, t = _t._find(_t.load(_t.root(p or engine.default_project)), b["task_id"])
+                            ok = group.is_admin(g, me) or (u.path.endswith("assign") and owner == me) or \
+                                (u.path.endswith("delete") and t.get("created_by") == me)
+                            if not ok:
+                                raise group.GroupError("Only admins (or the task's owner) can do that.")
                 if u.path == "/ask":
                     return self._send(200, engine.ask(b["question"], p))
                 if u.path == "/research":
@@ -250,6 +407,82 @@ def make_handler(engine: Engine, token: str):
                         except sl.ScaffoldError as e:
                             res["markdown"] += f"\n\n_Scaffold engine not reachable: {e}_"
                     return self._send(200, res)
+                if u.path in ("/board/save", "/board/delete"):
+                    from wren import boards, group
+                    root = p or engine.default_project
+                    g = group.load(root)
+                    if g and not group.member(g, me):
+                        raise group.GroupError("You're not in this group any more.")
+                    try:
+                        if u.path == "/board/save":
+                            return self._send(200, {"board": boards.save(root, me or "someone", b)})
+                        return self._send(200, boards.delete(root, me or "someone", b.get("id"), bool(not g or group.is_admin(g, me))))
+                    except boards.BoardError as e:
+                        return self._send(e.status, e.body or {"error": str(e)})
+                if u.path == "/agents/note":
+                    from wren import agentbus
+                    os.environ["WREN_ME"] = me or ""  # the local channel signs notes with the caller's name
+                    return self._send(200, agentbus.note(p or engine.default_project, b.get("summary", ""), b.get("kind", "note"),
+                                                         b.get("symbols") or [], b.get("files") or [], b.get("to") or None, b.get("reply_to")))
+                if u.path.startswith("/group/"):
+                    from wren import group
+                    root = p or engine.default_project
+                    a = u.path[len("/group/"):]
+                    if a == "create":
+                        if ident[0] != "master":
+                            raise group.GroupError("Groups are created on the laptop that runs Wren.")
+                        group.create(root, b["name"], b.get("me") or me or "", b.get("description", ""), b.get("kind", "hackathon"),
+                                     b.get("deadline"), b.get("area", ""))
+                        if not engine.cfg.get("team", {}).get("me"):  # this laptop now knows who its owner is
+                            engine.cfg.setdefault("team", {})["me"] = b.get("me") or me
+                            config.save(engine.cfg)
+                    elif a == "update":
+                        group.update_info(root, me, b.get("name"), b.get("description"), b.get("deadline", ""), b.get("kind"))
+                    elif a == "rules":
+                        group.set_rules(root, me, **{k: v for k, v in b.items() if k in group.RULES})
+                    elif a == "invite":
+                        group.invite(root, me, b.get("action", "get"))
+                    elif a == "request":
+                        group.decide(root, me, b["id"], bool(b.get("approve")))
+                    elif a == "add":
+                        group.add(root, me, b["name"], b.get("area", ""))
+                    elif a == "admin":
+                        group.make_admin(root, me, b["name"], bool(b.get("make", True)))
+                    elif a == "leader":
+                        group.transfer(root, me, b["name"])
+                    elif a == "remove":
+                        group.remove(root, me, b["name"])
+                    elif a == "leave":
+                        group.leave(root, me, b.get("new_leader"))
+                        return self._send(200, {"left": True})
+                    else:
+                        return self._send(404, {"error": "not found"})
+                    return self._send(200, {"group": group.view(root, me, engine.cfg.get("team", {}).get("me"))})
+                if u.path in ("/team/task", "/team/task/assign", "/team/task/delete"):
+                    from wren import team
+                    proj = p or engine.default_project
+                    if u.path == "/team/task":
+                        return self._send(200, team.add_task(proj, me, b["text"], b.get("owner") or me, b.get("due", "")))
+                    if u.path.endswith("assign"):
+                        return self._send(200, team.assign_task(proj, me, b["task_id"], b["owner"]))
+                    team.delete_task(proj, me, b["task_id"])
+                    return self._send(200, {"ok": True})
+                if u.path == "/team/move":
+                    from wren import team
+                    proj = p or engine.default_project
+                    if b.get("status") == "claim":
+                        return self._send(200, team.claim_task(me, b["task_id"], None, proj))
+                    return self._send(200, team.move(me, b["task_id"], b["status"], b.get("note", ""), None, proj))
+                if u.path == "/team/post":
+                    from wren import team
+                    text = str(b["text"]).strip()
+                    if not text:
+                        raise ValueError("empty message")
+                    return self._send(200, team.post(me, text[:2000], b.get("channel") or "general", None, b.get("task_id"),
+                                                     p or engine.default_project))
+                if u.path == "/team/comment":
+                    from wren import team
+                    return self._send(200, team.comment(me, b["task_id"], b["text"], None, p or engine.default_project))
                 if u.path == "/prompt":
                     return self._send(200, engine.prompt(b["description"], p))
                 if u.path == "/review":
@@ -273,18 +506,25 @@ def make_handler(engine: Engine, token: str):
                 return self._send(404, {"error": "not found"})
             except config.PermissionDenied as e:
                 return self._send(403, {"error": str(e), "permission": e.perm})
-            except (KeyError, ValueError, json.JSONDecodeError) as e:
-                return self._send(400, {"error": f"bad request: {e}"})
+            except ValueError as e:
+                from wren.group import GroupError
+                if isinstance(e, GroupError):
+                    return self._send(403, {"error": str(e)})
+                return self._send(400, {"error": str(e)})
+            except (KeyError, json.JSONDecodeError) as e:
+                return self._send(400, {"error": f"bad request: missing {e}"})
             except Exception as e:  # noqa: BLE001
                 return self._send(500, {"error": str(e)})
 
     return H
 
 
-def serve(project=None, port: int | None = None, quiet: bool = False) -> ThreadingHTTPServer:
+def serve(project=None, port: int | None = None, quiet: bool = False, bind: str = "127.0.0.1",
+          allowed_hosts=()) -> ThreadingHTTPServer:
     engine = Engine(project)
-    port = port or int(engine.cfg.get("port", 7373))
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(engine, config.token()))
+    engine.share_urls = {}
+    port = int(engine.cfg.get("port", 7373)) if port is None else port  # 0 = any free port (tests)
+    srv = ThreadingHTTPServer((bind, port), make_handler(engine, config.token(), allowed_hosts))
     srv.engine = engine  # type: ignore[attr-defined]
     if not quiet:
         print(f"Wren engine on http://127.0.0.1:{port}  ·  project: {engine.default_project}")

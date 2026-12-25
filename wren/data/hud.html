@@ -21,13 +21,30 @@ button{padding:10px 14px;border-radius:10px;border:0;background:var(--acc);color
 button.ghost{background:none;border:1px solid var(--line);color:var(--ink)}
 #mic.on{background:#e5484d;color:#fff}
 .tabs{display:flex;gap:6px;margin-bottom:8px}.tabs button{font-size:13px}
+/* Team view — paper card + timeline, after ProBu's "team and AI on the same page" */
+#team{display:none}#team.on{display:block}
+.paper{position:relative;background:#f5eedc;color:#26332d;border-radius:6px;padding:18px 18px 10px;margin:14px 0;box-shadow:0 10px 24px rgba(0,0,0,.35)}
+.paper:before{content:"";position:absolute;top:-9px;left:42px;width:72px;height:20px;background:#f3d35c;opacity:.85;transform:rotate(-2deg)}
+.paper h3{margin:0 0 2px;font-size:17px}.paper .k{font:11px/1.4 ui-monospace,Consolas,monospace;letter-spacing:.12em;color:#5f6f66;text-transform:uppercase}
+.tl{list-style:none;margin:10px 0 0;padding:0}.tl li{display:grid;grid-template-columns:34px 1fr auto;gap:10px;padding:9px 0;border-top:1px dashed #d6ccb4}
+.av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;background:#7a8f84}
+.av.ag{background:#26332d;color:#f3d35c}.tl p{margin:0}.tl .d{color:#4d5a53;font-size:14px}.tl time{color:#7b857f;font-size:12px}
+.mark{background:#f3d35c;padding:0 3px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:6px}
+.col{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px}.col h4{margin:0 0 6px;font-size:13px;color:var(--mute)}
+.card{background:#232323;border-radius:6px;padding:7px 8px;margin:6px 0;font-size:13px}.card b{color:var(--acc)}
+.card button{margin-top:6px;padding:4px 9px;font-size:12px}
 </style>
 </head>
 <body>
 <header><svg width="26" height="26" viewBox="0 0 100 100" aria-hidden="true"><ellipse cx="50" cy="60" rx="30" ry="26" fill="#F2A541"/><circle cx="66" cy="38" r="16" fill="#F2A541"/><polygon points="80,38 94,42 80,46" fill="#ececec"/><circle cx="70" cy="35" r="3.5" fill="#121212"/><polygon points="22,52 4,36 12,62" fill="#F2A541"/></svg>
 <b>Wren</b> hackathon co-pilot<span id="st">connecting…</span></header>
 <main>
-<div class="tabs"><button class="ghost" data-mode="ask">Ask</button><button class="ghost" data-mode="research">Research</button><button class="ghost" data-mode="prompt">Prompt Pro</button><button class="ghost" id="rev">Review</button></div>
+<div class="tabs"><button class="ghost" data-mode="ask">Ask</button><button class="ghost" data-mode="research">Research</button><button class="ghost" data-mode="prompt">Prompt Pro</button><button class="ghost" id="rev">Review</button><button class="ghost" id="teamBtn">Team</button></div>
+<section id="team" aria-live="polite">
+ <div class="paper"><div class="k">Team activity</div><h3>Your team and AI, <span class="mark">on the same page.</span></h3><ul class="tl" id="tl"></ul></div>
+ <div class="cols" id="cols"></div>
+</section>
 <div id="log" aria-live="polite"></div>
 <form id="f"><input id="q" autocomplete="off" placeholder="Ask about your project…" aria-label="Message"><button type="button" id="mic" title="Speak">🎤</button><button>Send</button></form>
 </main>
@@ -47,6 +64,30 @@ document.getElementById("f").onsubmit=async e=>{e.preventDefault();const t=q.val
  else{const {job}=await api("/research",{topic:t});const tick=setInterval(async()=>{const j=await (await fetch("/jobs/"+job,{headers:H})).json();
   w.textContent="Researching… "+j.stage;if(j.status!=="running"){clearInterval(tick);w.textContent=j.markdown||("⚠ "+j.error)}},1500)}}
  catch(err){w.textContent="⚠ "+err.message}};
+const teamEl=document.getElementById("team"),tl=document.getElementById("tl"),cols=document.getElementById("cols");let teamTick=null;
+const VERB={claimed:"claimed {t}",doing:"started {t}",review:"moved {t} to In review",done:"marked {t} done",todo:"moved {t} back to To do",comment:"commented on {t}",post:"posted"};
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function initials(n){return (n||"?").split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase()}
+async function loadTeam(){try{
+ const a=await (await fetch("/team/activity?limit=25",{headers:H})).json(),b=await (await fetch("/team/board",{headers:H})).json();
+ tl.replaceChildren();(a.events||[]).slice().reverse().forEach(ev=>{const li=el("li");const av=el("div","av"+(ev.agent?" ag":""),ev.agent?"AI":initials(ev.actor));
+  const body=el("div");const p=el("p");p.appendChild(el("strong",null,ev.agent?ev.agent:ev.actor));
+  p.appendChild(document.createTextNode(" "+(ev.agent?"(for "+ev.actor+") ":"")+(VERB[ev.verb]||ev.verb+" {t}").replace("{t}",ev.task||"").trim()+(ev.verb==="post"&&ev.task?" on "+ev.task:"")+(ev.channel?" in #"+ev.channel:"")));
+  body.appendChild(p);if(ev.detail)body.appendChild(el("p","d",ev.detail));li.append(av,body,el("time",null,(ev.t||"").slice(11,16)));tl.appendChild(li)});
+ if(!tl.children.length)tl.appendChild(el("li",null,"No activity yet. Claim a task: wren team claim <task-id>"));
+ cols.replaceChildren();[["todo","To do"],["doing","In progress"],["review","In review"],["done","Done"]].forEach(([k,label])=>{
+  const c=el("div","col");c.appendChild(el("h4",null,label+" · "+(b[k]||[]).length));
+  (b[k]||[]).slice(0,k==="done"?4:8).forEach(t=>{const d=el("div","card");d.appendChild(el("b",null,t.id+" "));
+   d.appendChild(document.createTextNode(t.do.slice(0,80)+" — "+(t.agent?t.agent+" for ":"")+(t.claimed_by||t.owner)));
+   if(k==="review"){const ok=el("button",null,"Looks good · Done");ok.onclick=async()=>{await api("/team/move",{task_id:t.id,status:"done"});loadTeam()};
+    const back=el("button","ghost","Needs work");back.onclick=async()=>{const n=prompt("What needs fixing?");if(n===null)return;
+     await api("/team/comment",{task_id:t.id,text:n});await api("/team/move",{task_id:t.id,status:"doing",note:n});loadTeam()};
+    d.append(document.createElement("br"),ok," ",back)}
+   c.appendChild(d)});cols.appendChild(c)})
+}catch(e){tl.replaceChildren(el("li",null,"No team plan here yet — run: wren team init"))}}
+document.getElementById("teamBtn").onclick=()=>{const on=teamEl.classList.toggle("on");log.style.display=on?"none":"";clearInterval(teamTick);
+ if(on){loadTeam();teamTick=setInterval(loadTeam,5000)}};
+document.querySelectorAll("[data-mode]").forEach(b=>b.addEventListener("click",()=>{teamEl.classList.remove("on");log.style.display="";clearInterval(teamTick)}));
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition,mic=document.getElementById("mic");
 if(!SR){mic.disabled=true;mic.title="Voice needs Chrome or Edge"}else{const r=new SR();r.lang="en-IN";r.interimResults=false;
  r.onresult=e=>{q.value=e.results[0][0].transcript;document.getElementById("f").requestSubmit()};r.onend=()=>mic.classList.remove("on");

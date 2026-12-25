@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#FFF1E6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Wren">
+<title>Wren</title>
+<meta name="claude:search" content="Wren is a hackathon team app for phone and laptop: a countdown shaped like a tape measure, a task board shared by people and their AI coding agents, team chat channels, docs and a map of who builds which endpoint. Groups work like messaging-app groups: a leader, admins, invite links and join approval. It opens with a sample team so every button can be tried. Sage green with cream paper cards, a yellow tape measure and a cartoon cat on laptops.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#view">Skip to content</a>
+<div class="app">
+  <header class="clock" id="clock" aria-label="Hackathon clock"></header>
+
+  <nav class="rail" aria-label="Sections">
+    <div class="brand"><img src="icon.svg" alt="" width="30" height="30"><span>Wren</span></div>
+    <div id="wsSlot"><div class="label brand-sub">Team co-pilot</div></div>
+    <div class="rail-links" id="railLinks"></div>
+    <div class="rail-foot">
+      <button class="rail-btn" data-act="connect" type="button">Invite people</button>
+      <button class="rail-btn" data-act="settings" type="button">Settings</button>
+    </div>
+  </nav>
+
+  <main id="view" tabindex="-1"></main>
+
+  <aside class="log" aria-label="Team timeline">
+    <div class="label" style="margin-bottom:6px">Team activity</div>
+    <div class="paper tl-card"><ol class="tl" id="timeline"></ol></div>
+  </aside>
+
+  <nav class="tabbar" aria-label="Sections" id="tabbar"></nav>
+</div>
+
+<div class="sheet-wrap" id="sheetWrap" hidden>
+  <div class="sheet-scrim" data-close></div>
+  <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" id="sheet"></section>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="config.js"></script>
+<script src="store.js"></script>
+<script src="mishti.js"></script>
+<script src="qrcode.js"></script>
+<script src="canvas.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

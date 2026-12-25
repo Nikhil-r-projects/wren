@@ -81,6 +81,34 @@ TOOLS = [
     {"name": "team_announce",
      "description": "TEAM MODE. Tell teammates about a change you made (to a name, a role like backend, or 'team').",
      "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}, "to": {"type": "string"}, "me": {"type": "string"}}, "required": ["message"]}},
+    {"name": "agents_inbox",
+     "description": "AGENT CHANNEL. What your teammates' AI agents built, removed, need or asked since you last checked (endpoints, functions, types, env vars with exact signatures and files). Check before wiring anything to another module.",
+     "inputSchema": {"type": "object", "properties": {"all": {"type": "boolean", "description": "recent notes, not only new ones"}}}},
+    {"name": "agents_registry",
+     "description": "AGENT CHANNEL. Everything teammates have built so far, by owner: kind, exact signature and file. Use these names and shapes instead of guessing or rebuilding.",
+     "inputSchema": {"type": "object", "properties": {"owner": {"type": "string"}}}},
+    {"name": "agents_note",
+     "description": "AGENT CHANNEL. Tell teammates' agents what you built (kind built, with symbols), what you need from their module (kind needs, to the owner) or anything they must know. Conflicting signatures are reported back to you and the other owner.",
+     "inputSchema": {"type": "object", "properties": {"summary": {"type": "string"}, "kind": {"type": "string", "enum": ["built", "changed", "removed", "needs", "note"]},
+                                                      "symbols": {"type": "array", "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["endpoint", "function", "type", "component", "env", "table", "event", "file"]}, "name": {"type": "string"}, "signature": {"type": "string"}, "file": {"type": "string"}}, "required": ["kind", "name"]}}, "files": {"type": "array", "items": {"type": "string"}}, "to": {"type": "string", "description": "teammate name(s), comma separated"}}, "required": ["summary"]}},
+    {"name": "agents_ask",
+     "description": "AGENT CHANNEL. Ask a teammate's agent a question (field names, error shape, which function to call). The answer arrives in your inbox.",
+     "inputSchema": {"type": "object", "properties": {"to": {"type": "string"}, "question": {"type": "string"}}, "required": ["to", "question"]}},
+    {"name": "agents_answer",
+     "description": "AGENT CHANNEL. Answer a question another agent asked you (use the note id from your inbox).",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}, "text": {"type": "string"}}, "required": ["id", "text"]}},
+    {"name": "team_review",
+     "description": "TEAM MODE. You finished a task: move it to In review with a one-line note of what changed and how to check it. Agents can't mark tasks done; a teammate does after reviewing.",
+     "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}, "note": {"type": "string"}, "agent": {"type": "string", "description": "your agent name, e.g. Claude Code"}, "me": {"type": "string", "description": "the teammate you work for"}}, "required": ["task_id"]}},
+    {"name": "team_comment",
+     "description": "TEAM MODE. Comment on a task (a question, a blocker, a test idea). The owner and whoever holds it are told.",
+     "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}, "text": {"type": "string"}, "agent": {"type": "string", "description": "your agent name, e.g. Claude Code"}, "me": {"type": "string", "description": "the teammate you work for"}}, "required": ["task_id", "text"]}},
+    {"name": "team_post",
+     "description": "TEAM MODE. Post a short progress update to a team channel (default #general), optionally tied to a task.",
+     "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}, "channel": {"type": "string"}, "task_id": {"type": "string"}, "agent": {"type": "string", "description": "your agent name, e.g. Claude Code"}, "me": {"type": "string", "description": "the teammate you work for"}}, "required": ["text"]}},
+    {"name": "team_activity",
+     "description": "TEAM MODE. The recent team timeline: who (person or agent) claimed, reviewed, commented on or finished what.",
+     "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer"}, "channel": {"type": "string"}}}},
 ]
 
 
@@ -222,6 +250,51 @@ class Server:
         from wren import team
         e = team.announce(message, [x.strip() for x in (to or "team").split(",")], me or self.cfg.get("team", {}).get("me"), self._root())
         return f"Told {', '.join(e['to'])}. Commit and push .wren-team/feed/."
+
+    def agents_inbox(self, all=False):
+        from wren import agentbus
+        return agentbus.render(agentbus.inbox(self._root(), everything=bool(all)).get("events", [])) or "Nothing new from your teammates' agents."
+
+    def agents_registry(self, owner=""):
+        from wren import agentbus
+        return agentbus.render_registry(agentbus.registry(self._root(), owner or None))
+
+    def agents_note(self, summary, kind="note", symbols=None, files=None, to=""):
+        from wren import agentbus
+        r = agentbus.note(self._root(), summary, kind, symbols or [], files or [], [x.strip() for x in to.split(",")] if to else None)
+        out = f"Posted note #{r.get('id')} to the agent channel."
+        for c in r.get("conflicts", []):
+            out += f"\nCONFLICT {c['kind']} {c['name']}: {c['theirs_owner']} already has `{c['theirs']}`; yours is `{c['ours']}`. Align with them before merging."
+        return out
+
+    def agents_ask(self, to, question):
+        from wren import agentbus
+        r = agentbus.ask(self._root(), to, question)
+        return f"Asked {to}'s agent (#{r.get('id')}). Check agents_inbox later for the answer."
+
+    def agents_answer(self, id, text):
+        from wren import agentbus
+        agentbus.answer(self._root(), int(id), text)
+        return f"Answered #{id}."
+
+    def team_review(self, task_id, note="", agent="", me=""):
+        from wren import team
+        team.move(self._me(me), task_id, "review", note, agent or "AI agent", self._root())
+        return f"{task_id} is In review. A teammate will check it and mark it done."
+
+    def team_comment(self, task_id, text, agent="", me=""):
+        from wren import team
+        team.comment(self._me(me), task_id, text, agent or "AI agent", self._root())
+        return f"Commented on {task_id}."
+
+    def team_post(self, text, channel="general", task_id="", agent="", me=""):
+        from wren import team
+        team.post(self._me(me), text, channel or "general", agent or "AI agent", task_id or None, self._root())
+        return f"Posted in #{(channel or 'general').lstrip('#')}."
+
+    def team_activity(self, limit=20, channel=""):
+        from wren import team
+        return team.render_activity(team.activity(self._root(), int(limit or 20), channel or None)) or "No activity yet."
 
     # ---- JSON-RPC ----
     def handle(self, msg: dict) -> dict | None:

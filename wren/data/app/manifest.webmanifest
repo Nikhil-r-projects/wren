@@ -1,0 +1,17 @@
+{
+  "name": "Wren — hackathon co-pilot",
+  "short_name": "Wren",
+  "description": "Your team's board, chat, docs and AI agents, with the hackathon clock on top.",
+  "start_url": "./#today",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FFF1E6",
+  "theme_color": "#FFF1E6",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    {"src": "icon.svg", "sizes": "any", "type": "image/svg+xml"}
+  ]
+}

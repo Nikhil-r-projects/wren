@@ -103,6 +103,92 @@ The contract becomes the `Job` the agents hand each other, a JSON-lines run log 
 one owner (`"what@Name"` to choose). Every change, message and status is its own file in `.wren-team/`, so four people
 pushing in the same hour don't conflict.
 
+**One board for people and their AI agents.** Every task moves To do → In progress → In review → Done, and the
+timeline in `.wren-team/activity.jsonl` shows who did what — a teammate or the agent working for them.
+
+| Command | What it does |
+|---|---|
+| `wren team board` | The shared board, with who (or which agent) holds each task. |
+| `wren team claim be-2 --agent "Claude Code"` | Claim a task before starting, so nobody does it twice. The owner is told. |
+| `wren team post "stubs return mocks" --channel backend` | A short progress update in a channel. |
+| `wren team comment be-2 "check the 404 shape"` | Comment on a task; the owner and whoever holds it are told. |
+| `wren team review be-2 "all routes stubbed"` | Hand it over for review. **Agents stop here** — only a person runs `wren team done`. |
+| `wren team activity` | The timeline. Also in the web panel's **Team** tab, where you can mark reviewed work done or send it back. |
+
+AI agents get the same moves over MCP (`team_board`, `team_claim`, `team_post`, `team_comment`, `team_review`,
+`team_activity`), and `AGENTS.md` tells them to claim first and finish at review. Idea credit: ProBu
+("your team and AI, on the same page").
+
+## Groups — a leader, admins and invite links
+
+Every Wren team is a **group**, for a hackathon or an ongoing project (with an optional deadline the clock counts
+down in days). It works like a WhatsApp group:
+
+| Who | Can |
+|---|---|
+| **Leader** (whoever created it) | everything below, plus dismiss admins, remove admins, hand leadership to someone else |
+| **Admin** | add people, share or reset the invite link, approve join requests, remove members, make admins, change rules |
+| **Member** | claim and review tasks, chat, read docs, and whatever the rules below allow |
+
+Rules the admins set: who can edit group info, add members, post in #general (only admins = announcements),
+create tasks, and use Ask Wren; and whether new people need approval. When the leader leaves, they pick a new
+leader, or the longest-standing admin takes over (then the longest-standing member). Removed or departed
+members' keys stop working at once and their in-progress tasks go back to To do.
+
+```bash
+wren group create "JalSentinel" --me Nikhil                 # or create it in the app
+wren group create "RAS club app" --me Nikhil --kind project --deadline 2027-03-15
+wren group info | invite [--reset] | add Kushal | admin Malay | unadmin Malay | leader Malay | remove Meer | leave
+wren group rules send_general=admins approve_joins=on
+```
+
+Each teammate joins from the invite link on their own phone or laptop and gets **their own key**, so the server
+knows who is asking and enforces the rules. The laptop running Wren keeps its master key; it never goes into a
+link. Names, ranks and rules live in `.wren-team/group.json` (commit it); keys and the invite code stay in
+`~/.wren/groups/` on the leader's laptop.
+
+## The Wren app — laptop and phone
+
+```bash
+wren app                # opens on this laptop
+wren app --lan          # phones on the same Wi-Fi join with the group's invite link (QR code in Group info)
+wren app --tunnel       # https link for phones anywhere, installable like an app (needs free cloudflared)
+```
+
+One page for the whole team, with the hackathon clock as a tape measure across the top:
+
+- **Today**: your next task with one-tap Claim / Send for review, what's waiting on you, who's on what.
+- **Board**: To do → In progress → In review → Done. Drag on the laptop, swipe on the phone. Agents can send
+  work for review; only a person marks it done.
+- **Chat**: channels per role (#general, #backend, …). Agent progress notes land here too.
+- **Docs**: TEAM.md, everyone's task list, the feed and `docs/` — read-only, nothing else in the repo is exposed.
+- **Canvas**: the project as cards and connections, drawn by Wren itself (no one drags boxes around).
+  **Contract** (opens first): every endpoint in the team's API contract, in the column that says where it stands:
+  planned, being built (an open task mentions it), built (an agent's commit declared it) or clash (a reported
+  conflict names it, or two people declared it). Each card says who owns it, who calls it and which tasks touch it.
+  **Team**: people, the folders they own, and whose code they rely on. **Code**: each person's files and what they
+  declare; an arrow means a file uses a teammate's endpoint, function, type or table (found in commits by the agent
+  hook). **Work**: tasks by status. Pan, zoom, pinch, drag cards (kept per device), click a card for its
+  connections, search, full screen, copy as Mermaid, download as SVG. No AI call, so it's free and the same for everyone.
+- **Group**: members and ranks, invite QR, join requests, rules, edit info, leave or hand over leadership.
+- **Ask Wren**: questions about your code; on the laptop, answers open the file in VS Code.
+- **Mishti** (laptop only): sits on the tape at "now", walks along as time passes, purrs when a task is done,
+  sits up when something needs review, naps when the team goes quiet. Click to pet her.
+
+**Profiles and workspaces (online app).** One person, many groups. The first time you create or join a group you
+get a profile automatically; every group you join after that is added to it. The switcher at the top of the
+sidebar (or **Switch** on a phone) lists each group with what's waiting for you there. Your profile (name, status,
+bio, skills, GitHub, colour) is what teammates see in every group, never which other groups you're in. To open all
+your groups on another device, **Profile → Get a sign-in code** and enter it there.
+
+Install it: Chrome/Edge menu, then **Install app** on the laptop; **Add to Home screen** on Android; Safari, Share, then
+**Add to Home Screen** on iPhone. Without a running engine the app opens a demo team, so anyone can try it.
+
+Safety: the page's files are public, but every API call needs a key: the laptop's master key, or a member's
+personal key that only reaches the team and group endpoints (never review, proposals or VS Code). `--lan` only
+answers on your Wi-Fi address; unknown hosts get 403. Docs serves only the listed markdown.
+Plain `http` on Wi-Fi is fine at a hackathon table; use `--tunnel` for https.
+
 ## DebtSight — technical debt, whole repo
 `wren debt` (or Mishti → Tech-debt scan) scans every file: complexity, nesting and long functions per language,
 copy-paste across files, risky calls (eval/exec, pickle, SQL built from strings, TLS off, hard-coded keys — redacted),
