@@ -1,5 +1,5 @@
 /* Keeps the app shell available offline. API calls always go to the engine and are never cached. */
-const CACHE = "wren-app-v6";
+const CACHE = "wren-app-v7";
 const SHELL = ["./", "index.html", "app.css", "app.js", "store.js", "config.js", "mishti.js", "qrcode.js", "canvas.js", "icon.svg", "manifest.webmanifest",
     "fonts/ibm-plex-mono-latin-500-normal.woff2"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });

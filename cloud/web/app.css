@@ -431,3 +431,5 @@ button,.btn{border-radius:999px}
 .canvas .st-clash .stbar{fill:var(--st-clash)}
 .canvas .k-api .box{rx:12}
 .cv-levels{grid-template-columns:repeat(4,1fr)!important;max-width:520px;margin-bottom:10px}
+
+button.mode-flag.exit{border:0;cursor:pointer}button.mode-flag.exit:hover,button.mode-flag.exit:focus-visible{background:var(--primary);color:#fff;outline:none}
